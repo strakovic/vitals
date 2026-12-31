@@ -4,15 +4,45 @@ import SwiftUI
 
 /// One Vitals at a time. Should two start in the same moment (at login, from a login item and by hand), the one that gets
 /// this lock stays. macOS opens the lock when its owner ends, in whatever way that happens.
+///
+/// A newer version takes over from an older one, so an update works while Vitals runs. Is it the same version, then you
+/// opened Vitals a second time and want to see it: the one that runs opens its panel.
 enum OnlyOne {
+    static let show = Notification.Name((Bundle.main.bundleIdentifier ?? "Vitals") + ".show")
+
     static func isMe() -> Bool {
         let file = open(HistoryStore.folder.appendingPathComponent("running").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        if file >= 0, flock(file, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK { return false }
-        // A version from before this lock. One that is only seconds old is the other of the two, and about to end.
+        let mine = Int(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") ?? 0
+        // One that is only seconds old is the other of the two, and about to end.
         let now = UInt64(Date().timeIntervalSince1970 * 1_000_000)
-        return !NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains { app in
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").filter { app in
             app.processIdentifier != getpid() && (ProcessRef.info(of: app.processIdentifier).map { now > ProcessRef.start($0) + 10_000_000 } ?? false)
         }
+        func isTaken() -> Bool { file >= 0 && flock(file, LOCK_EX | LOCK_NB) != 0 && errno == EWOULDBLOCK }
+        if isTaken() {
+            var text = [UInt8](repeating: 0, count: 16)
+            let length = pread(file, &text, text.count, 0)
+            let theirs = Int(String(decoding: text.prefix(max(0, length)), as: UTF8.self)) ?? 0      // nothing in it: the first 1.3
+            guard theirs < mine, retire(others), !isTaken() else {
+                if !others.isEmpty {
+                    DistributedNotificationCenter.default().postNotificationName(show, object: nil, userInfo: nil, deliverImmediately: true)
+                    usleep(200_000)                 // on its way before we are gone
+                }
+                return false
+            }
+        } else if !retire(others) { return false }        // 1.2.2 and older know nothing about this lock
+        if file >= 0 { ftruncate(file, 0); let text = Array(String(mine).utf8); pwrite(file, text, text.count, 0) }
+        return true
+    }
+
+    /// Asks older versions to quit, and waits until they have saved.
+    private static func retire(_ apps: [NSRunningApplication]) -> Bool {
+        apps.forEach { $0.terminate() }
+        for _ in 0..<100 {
+            if apps.allSatisfy({ ProcessRef.info(of: $0.processIdentifier) == nil }) { return true }
+            usleep(100_000)
+        }
+        return false
     }
 }
 
@@ -36,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Whatever an earlier Vitals could not put back (a crash, a forced quit) is put back now.
         PauseKeeper.shared.resumeLeftovers()
         LidSleep.restoreLeftovers()
-        LoginItem.registerOnFirstLaunch()
+        let isFirstStart = LoginItem.welcome()
         // New items land at the far left, which on a full menu bar is under the notch.
         // Start next to the system icons instead; macOS remembers wherever you Cmd-drag it after.
         let positionKey = "NSStatusItem Preferred Position vitals"
@@ -72,7 +102,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         term.resume()
         termSource = term
 
-        if prefs.heatAlerts { BatteryGuard.requestPermission() }
         monitor.onUpdate = { [weak self] in
             LastUse.shared.tick(front: NSWorkspace.shared.frontmostApplication?.bundleURL?.path)
             self?.offerHelp()
@@ -85,7 +114,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             self?.panel.prepare()
             self?.helpWindow.prepare()
+            // Somebody new would look for a window, and in a full menu bar even the numbers can be hidden.
+            if isFirstStart { self?.panel.open(under: self?.statusItem.button) }
         }
+        DistributedNotificationCenter.default().publisher(for: OnlyOne.show).receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.panel.open(under: self?.statusItem.button) }.store(in: &subscriptions)
         LastUse.shared.watch(open: Tidy.open().compactMap { app in app.bundleURL.map { ($0.path, app.launchDate) } })
         Tidy.shared.isLive = true
         Tidy.shared.changed = { [weak self] in self?.monitor.tick(forceScan: true) }
@@ -193,11 +226,18 @@ enum LoginItem {
         } else if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
     }
 
-    static func registerOnFirstLaunch() {
-        let key = "askedLoginItem"
-        guard !hasLaunchAgent, !UserDefaults.standard.bool(forKey: key) else { return }
-        UserDefaults.standard.set(true, forKey: key)
-        set(true)
+    /// At every start. The first one from Applications adds the login item. A copy in a disk image or in Downloads is only
+    /// being tried, and must not come up at every login. Returns true for the very first start of a downloaded Vitals.
+    static func welcome() -> Bool {
+        let defaults = UserDefaults.standard, asked = "askedLoginItem", met = "welcomed"
+        guard !hasLaunchAgent else { return false }
+        let isNew = !defaults.bool(forKey: asked) && !defaults.bool(forKey: met), place = Bundle.main.bundlePath
+        defaults.set(true, forKey: met)
+        if !defaults.bool(forKey: asked), place.hasPrefix("/Applications/") || place.hasPrefix(NSHomeDirectory() + "/Applications/") {
+            defaults.set(true, forKey: asked)
+            set(true)
+        }
+        return isNew
     }
 
     private static func launchctl(_ args: [String]) -> String {

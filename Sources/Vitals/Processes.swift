@@ -471,7 +471,8 @@ final class ProcessScanner {
             || path.hasPrefix("/System/Library/CoreServices/Applications/") { return false }
         return ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"].contains(where: path.hasPrefix)
     }
-    static let simulatorApp = "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app"
+    /// The window of the simulators: Simulator, and since Xcode 27 Device Hub. Known by their ids, wherever Xcode is.
+    static let simulatorApps = ["com.apple.iphonesimulator", "com.apple.dt.Devices"]
 
     // MARK: Identity helpers
 

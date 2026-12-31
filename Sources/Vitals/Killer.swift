@@ -132,17 +132,20 @@ final class SimulatorJanitor {
     /// Called after every sample on the main thread.
     func check(sessions: [ClaudeSession], apps: [AppUsage]) {
         if sessions.contains(where: \.isWorking) || !PauseKeeper.shared.pauses.isEmpty { lastBusy = Date(); return }
-        guard Prefs.shared.autoSimulators, !working, let lastBusy,
-              let sims = apps.first(where: { $0.id == ProcessScanner.simulatorsKey }), sims.memory > 0,
-              Date().timeIntervalSince(lastBusy) >= Self.idleMinutes * 60 else { return }
-        // You are using the Simulator yourself, or Xcode, which runs your app in it: leave it alone.
-        let front = NSWorkspace.shared.menuBarOwningApplication?.bundleURL?.path ?? ""
-        if front == ProcessScanner.simulatorApp || front.hasSuffix("/Xcode.app") {
+        guard let lastBusy else { return }
+        // You are using the Simulator yourself, or Xcode, which runs your app in it: the ten minutes begin again.
+        if let front = NSWorkspace.shared.menuBarOwningApplication?.bundleIdentifier, front == "com.apple.dt.Xcode" || ProcessScanner.simulatorApps.contains(front) {
             self.lastBusy = Date()
             return
         }
-        shutdownAll()
+        guard Prefs.shared.autoSimulators, !working,
+              let sims = apps.first(where: { $0.id == ProcessScanner.simulatorsKey }), sims.memory > 0,
+              Date().timeIntervalSince(lastBusy) >= Self.idleMinutes * 60 else { return }
+        let window = Self.windows.first?.bundleURL?.path ?? ProcessScanner.simulatorApps.lazy.compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path }.first
+        shutdownAll { if let window { Tidy.shared.note("iOS Simulators", path: window, memory: sims.memory) } }
     }
+
+    private static var windows: [NSRunningApplication] { ProcessScanner.simulatorApps.flatMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0) } }
 
     func shutdownAll(then done: (() -> Void)? = nil) {
         working = true
@@ -155,8 +158,7 @@ final class SimulatorJanitor {
             try? p.run()
             p.waitUntilExit()
             DispatchQueue.main.async {
-                NSWorkspace.shared.runningApplications
-                    .filter { $0.bundleURL?.path == ProcessScanner.simulatorApp }.forEach { $0.terminate() }
+                Self.windows.forEach { $0.terminate() }
                 self.lastBusy = nil
                 self.working = false
                 done?()

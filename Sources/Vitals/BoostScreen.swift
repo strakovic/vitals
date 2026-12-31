@@ -138,9 +138,9 @@ struct BoostScreen: View {
                 holding = isOver
             }
             Line(title: "Close apps you don't use") { Switch(label: "Close apps you don't use", isOn: $prefs.autoTidy) }
-                .help("An app without a window, after you worked an hour without it. It is a normal Quit, so it can save first. You find it here")
+                .help("An app without a window, or one you ticked, after you worked an hour without it. It is a normal Quit, so it can save first. You find it here")
             Line(title: "Close simulators when AI is quiet") { Switch(label: "Close simulators when AI is quiet", isOn: $prefs.autoSimulators) }
-                .help("Ten minutes after the last chat stopped working")
+                .help("Ten minutes after the last chat stopped working, and never while you use them yourself")
             Button { boost(ticked) } label: {
                 Text(title(bytes)).font(Theme.strong).frame(width: Theme.width, height: 40)
             }

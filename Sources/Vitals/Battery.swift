@@ -140,10 +140,14 @@ final class BatteryGuard {
         let chat = app?.isAgent == true ? sessions.filter { $0.tool == app?.tool }.max { $0.cpu + $0.gpu < $1.cpu + $1.gpu } : nil
         let busiest = chat.map { (name: "The chat “\($0.name)”", cpu: $0.cpu) } ?? app.map { (name: $0.name, cpu: $0.cpu) }
         let content = UNMutableNotificationContent()
-        content.title = "Battery is hot: \(Int(temp.rounded()))°"
+        content.title = "Battery is hot: \(Int(temp.rounded())) °C"
         content.body = (busiest.map { "\($0.name) is working hardest (\(Int($0.cpu.rounded()))% CPU). " } ?? "")
             + "Heat wears the battery fastest; close what you don't need or give the Mac some air."
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "battery-heat", content: content, trigger: nil))
+        // The first time there is something to say, macOS asks if Vitals may say it.
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { isAllowed, _ in
+            if isAllowed { center.add(UNNotificationRequest(identifier: "battery-heat", content: content, trigger: nil)) }
+        }
     }
 
     static func requestPermission() {
@@ -184,7 +188,7 @@ struct BatteryCare: View {
                     }
                 }
             }
-            Line(title: "Tell me when it gets hot", caption: "from \(Int(BatteryGuard.hot))°") {
+            Line(title: "Tell me when it gets hot", caption: "from \(Int(BatteryGuard.hot)) °C") {
                 Switch(label: "Tell me when it gets hot", isOn: Binding(get: { prefs.heatAlerts }, set: { on in
                     prefs.heatAlerts = on
                     if on { BatteryGuard.requestPermission() }
@@ -194,7 +198,7 @@ struct BatteryCare: View {
                 Text(p.health > 0 ? Fmt.percent(p.health) : "no reading").font(Theme.strong)
             }
             Line(title: "Charge cycles", caption: "of 1,000", share: Double(p.cycleCount) / 1000) {
-                Text(p.cycleCount > 0 ? "\(p.cycleCount)" : "no reading").font(Theme.strong)
+                Text(verbatim: p.cycleCount > 0 ? "\(p.cycleCount)" : "no reading").font(Theme.strong)
             }
         }
         .onChange(of: p.limit) { chosen = nil }
@@ -205,7 +209,7 @@ struct BatteryCare: View {
             return (once.batteryPercent >= 99 ? "Full this once." : once.pluggedIn ? "Charging to 100% this once." : "It can charge to 100% this once.")
                 + " After that it stops at \(limit)% again."
         }
-        if temp >= 35 { return "It is \(Int(temp.rounded()))° warm, and heat wears it. Close heavy apps or give your Mac some air." }
+        if temp >= 35 { return "It is \(Int(temp.rounded())) °C warm, and heat wears it. Close heavy apps or give your Mac some air." }
         return limit < 100 ? "Protected. It stops charging at \(limit)% and stays cool." : "It charges to 100%. A limit makes it last longer."
     }
 

@@ -134,7 +134,7 @@ private struct MainScreen: View {
             else { Text(Ago.span(monitor.recentSpan)).foregroundStyle(Theme.dim) }
             Spacer(minLength: 8)
             if let first = keeper.pauses.first {
-                Text(keeper.pauses.count == 1 ? "1 chat is paused" : "\(keeper.pauses.count) chats are paused").foregroundStyle(Theme.dim)
+                Text(verbatim: keeper.pauses.count == 1 ? "1 chat is paused" : "\(keeper.pauses.count) chats are paused").foregroundStyle(Theme.dim)
                 Button { keeper.resumeAll(); monitor.tick(forceScan: true) } label: { Text("Continue").font(Theme.head).frame(height: 16) }
                     .buttonStyle(Acts())
                     .keyboardShortcut("z")
@@ -242,7 +242,7 @@ private struct AppList: View {
                         if app.isAgent { rows(of: app) }
                     }
                     if all.count > shown.count {
-                        Text("\(all.count - shown.count) more, small and quiet").font(Theme.small).foregroundStyle(Theme.faint).frame(width: Theme.width, height: 28, alignment: .leading)
+                        Text(verbatim: "\(all.count - shown.count) more, small and quiet").font(Theme.small).foregroundStyle(Theme.faint).frame(width: Theme.width, height: 28, alignment: .leading)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -272,7 +272,7 @@ private struct AppList: View {
         }
         if resting > 1 {
             Button { if open { unfolded.remove(app.id) } else { unfolded.insert(app.id) } } label: {
-                Text(open ? "Show fewer" : active.isEmpty ? "\(resting) quiet chats" : "\(resting) more chats")
+                Text(verbatim: open ? "Show fewer" : active.isEmpty ? "\(resting) quiet chats" : "\(resting) more chats")
                     .font(Theme.small)
                     .frame(width: Theme.width - 16, height: 24, alignment: .leading)
             }
@@ -364,10 +364,10 @@ private struct AppRow: View {
                         if stop == .stopping { Text("Closing").font(Theme.small).foregroundStyle(Theme.faint) }
                         else if stop == .stuck { ForceButton(action: press).help("Unsaved work in \(app.name) is lost") }
                         else if hovering, Killer.canQuit(app) { StopWord(title: quit, action: press).help(warning) }
-                        else { Text(app.gpu >= 0.5 ? "\(Int(app.gpu.rounded()))%" : "").font(Theme.small).foregroundStyle(Theme.dim) }
+                        else { Text(verbatim: app.gpu >= 0.5 ? "\(Int(app.gpu.rounded()))%" : "").font(Theme.small).foregroundStyle(Theme.dim) }
                     }
                     .frame(width: Column.gpu, alignment: .trailing)
-                    Text("\(Int(app.cpu.rounded()))%").font(Theme.strong).foregroundStyle(app.cpu >= 0.5 ? Theme.paper : Theme.faint)
+                    Text(verbatim: "\(Int(app.cpu.rounded()))%").font(Theme.strong).foregroundStyle(app.cpu >= 0.5 ? Theme.paper : Theme.faint)
                         .frame(width: Column.cpu, alignment: .trailing)
                 }
             }
@@ -439,10 +439,10 @@ private struct ChatRow: View {
                         .frame(width: Column.gpu, alignment: .trailing)
                 } else {
                     if byMemory { Text(Fmt.bytes(chat.memory)).font(Theme.small).foregroundStyle(Theme.dim).frame(width: Column.memory, alignment: .trailing) }
-                    Text(chat.gpu >= 0.5 ? "\(Int(chat.gpu.rounded()))%" : "").font(Theme.small).foregroundStyle(Theme.dim).frame(width: Column.gpu, alignment: .trailing)
+                    Text(verbatim: chat.gpu >= 0.5 ? "\(Int(chat.gpu.rounded()))%" : "").font(Theme.small).foregroundStyle(Theme.dim).frame(width: Column.gpu, alignment: .trailing)
                 }
                 if !isGone {
-                    Text(pause != nil ? "paused" : "\(Int(chat.cpu.rounded()))%").font(Theme.small)
+                    Text(verbatim: pause != nil ? "paused" : "\(Int(chat.cpu.rounded()))%").font(Theme.small)
                         .foregroundStyle(pause != nil ? Theme.dim : chat.cpu >= 0.5 ? Theme.paper : Theme.faint)
                         .frame(width: Column.cpu, alignment: .trailing)
                 }

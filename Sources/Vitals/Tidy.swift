@@ -213,7 +213,7 @@ final class Tidy: ObservableObject {
     static func open() -> [NSRunningApplication] {
         NSWorkspace.shared.runningApplications.filter { app in
             guard app.activationPolicy == .regular, !app.isTerminated, let path = app.bundleURL?.path else { return false }
-            return path != ProcessScanner.simulatorApp && !["/Finder.app", "/Claude.app", "/Vitals.app"].contains(where: path.hasSuffix)
+            return !ProcessScanner.simulatorApps.contains(app.bundleIdentifier ?? "") && !["/Finder.app", "/Claude.app", "/Vitals.app"].contains(where: path.hasSuffix)
         }
     }
 
@@ -343,11 +343,7 @@ final class Tidy: ObservableObject {
             self.closing[path] = nil
             guard closed else { self.refused[path] = pid; return }
             self.use.closedByItself(path)
-            self.closed.removeAll { $0.path == path }
-            self.closed.insert(Closed(path: path, name: name, at: Date(), memory: memory), at: 0)
-            self.forgetOld()
-            self.save()
-            self.changed()
+            self.note(name, path: path, memory: memory)
         }
         gone.setEventHandler { end(true) }
         gone.resume()
@@ -356,6 +352,15 @@ final class Tidy: ObservableObject {
         // Most are gone in a second. One that has to come back from the disk first can need a minute, and one that is still
         // there after two has a question for you.
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { end(app.isTerminated) }
+    }
+
+    /// Puts it into the list in Boost.
+    func note(_ name: String, path: String, memory: UInt64) {
+        closed.removeAll { $0.path == path }
+        closed.insert(Closed(path: path, name: name, at: Date(), memory: memory), at: 0)
+        forgetOld()
+        save()
+        changed()
     }
 
     /// From the list in Boost.
