@@ -5,7 +5,12 @@ import UserNotifications
 /// Talks to macOS's own charge limit, the same one System Settings > Battery changes, through
 /// PowerUI's PowerUISmartChargeClient (manual charge limit, "MCL"). No admin rights needed and
 /// nothing below macOS is touched: powerd keeps doing the actual charging control.
+///
+/// Every question goes to another process, which on a busy Mac can take its time to answer. So nothing here is called
+/// while drawing: the sampler asks for the limit (`PowerInfo.limit`), and changes are sent in the background.
 enum ChargeControl {
+    private static let queue = DispatchQueue(label: "vitals.charge", qos: .userInitiated)
+
     private static let client: NSObject? = {
         guard dlopen("/System/Library/PrivateFrameworks/PowerUI.framework/Versions/A/PowerUI", RTLD_NOW) != nil,
               let cls = NSClassFromString("PowerUISmartChargeClient") as? NSObject.Type,
@@ -19,52 +24,72 @@ enum ChargeControl {
     private typealias GetObject = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Unmanaged<AnyObject>?
     private typealias Enable = @convention(c) (NSObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
 
-    private static var cached: (Date, Int?) = (.distantPast, nil)
+    private static var cached: (at: Date, limit: Int?) = (.distantPast, nil)
 
-    static var isAvailable: Bool { client != nil }
-
-    /// The limit in percent (100 means no limit), read at most every 10 s.
-    static func limit() -> Int? {
-        if Date().timeIntervalSince(cached.0) < 10 { return cached.1 }
-        var value: Int?
-        if let client, let sel = selector("getMCLLimitWithError:", on: client) {
-            var error: NSError?
-            let raw = unsafeBitCast(client.method(for: sel), to: GetByte.self)(client, sel, &error)
-            if error == nil, raw > 0 { value = Int(raw) }
-        }
-        cached = (Date(), value)
-        return value
-    }
-
+    /// This Mac lets apps change the limit. Known after the first reading.
+    private(set) static var isAvailable = false
     /// The steps macOS accepts, like 80, 85, 90, 95, 100.
-    static func choices() -> [Int] {
-        guard let client, let sel = selector("availableChargeLimitsWithError:", on: client) else { return [80, 100] }
-        var error: NSError?
-        let list = unsafeBitCast(client.method(for: sel), to: GetObject.self)(client, sel, &error)?.takeUnretainedValue() as? [NSNumber]
-        let values = list?.map(\.intValue).filter { $0 > 0 && $0 <= 100 } ?? []
-        return values.isEmpty ? [80, 100] : values
-    }
+    private(set) static var choices = [80, 85, 90, 95, 100]
 
-    /// Sets the limit; 100 switches it off.
-    @discardableResult
-    static func setLimit(_ percent: Int) -> Bool {
-        guard let client, let sel = selector("setMCLLimit:error:", on: client) else { return false }
-        if percent < 100, let enable = selector("enableMCL:", on: client) {
-            var error: NSError?
-            _ = unsafeBitCast(client.method(for: enable), to: Enable.self)(client, enable, &error)
+    /// The limit in percent (100 means no limit), asked for at most every 10 s. Waits for the answer.
+    static func limit() -> Int? {
+        queue.sync {
+            if Date().timeIntervalSince(cached.at) < 10 { return cached.limit }
+            var value: Int?
+            if let client, let sel = selector("getMCLLimitWithError:", on: client) {
+                var error: NSError?
+                let raw = unsafeBitCast(client.method(for: sel), to: GetByte.self)(client, sel, &error)
+                if error == nil, raw > 0 { value = Int(raw) }
+            }
+            if cached.at == .distantPast { learn() }
+            cached = (Date(), value ?? cached.limit)       // no answer this time: what it said before
+            return cached.limit
         }
-        var error: NSError?
-        let ok = unsafeBitCast(client.method(for: sel), to: SetByte.self)(client, sel, UInt8(min(100, max(50, percent))), &error)
-        cached = (.distantPast, nil)
-        return ok && error == nil
     }
 
-    /// Lets it charge to 100% this one time; the limit comes back on its own afterwards.
-    @discardableResult
-    static func chargeToFullOnce() -> Bool {
-        guard let client, let sel = selector("temporarilyOverrideMCLTargetSoC:error:", on: client) else { return false }
-        var error: NSError?
-        return unsafeBitCast(client.method(for: sel), to: SetByte.self)(client, sel, 100, &error) && error == nil
+    /// Once: is there anything to control, and in which steps.
+    private static func learn() {
+        guard let client else { return }
+        var steps: [Int] = []
+        if let sel = selector("availableChargeLimitsWithError:", on: client) {
+            var error: NSError?
+            let list = unsafeBitCast(client.method(for: sel), to: GetObject.self)(client, sel, &error)?.takeUnretainedValue() as? [NSNumber]
+            steps = list?.map(\.intValue).filter { $0 > 0 && $0 <= 100 } ?? []
+        }
+        let canSet = selector("setMCLLimit:error:", on: client) != nil
+        DispatchQueue.main.async {
+            isAvailable = canSet
+            if !steps.isEmpty { choices = steps }
+        }
+    }
+
+    /// Sets the limit; 100 switches it off. `done` comes back on the main thread.
+    static func setLimit(_ percent: Int, done: @escaping () -> Void) {
+        queue.async {
+            if let client, let sel = selector("setMCLLimit:error:", on: client) {
+                var error: NSError?
+                if percent < 100, let enable = selector("enableMCL:", on: client) {
+                    _ = unsafeBitCast(client.method(for: enable), to: Enable.self)(client, enable, &error)
+                }
+                _ = unsafeBitCast(client.method(for: sel), to: SetByte.self)(client, sel, UInt8(min(100, max(50, percent))), &error)
+            }
+            cached.at = Date(timeIntervalSince1970: 0)     // ask again at the next reading
+            DispatchQueue.main.async(execute: done)
+        }
+    }
+
+    /// Lets it charge to 100% this one time. macOS drops the limit until six in the morning, also when you unplug it in
+    /// between. When the charger goes in or out for the first time after that, it puts the old limit back.
+    static func chargeToFullOnce(done: @escaping (Bool) -> Void) {
+        queue.async {
+            var ok = false
+            if let client, let sel = selector("temporarilyOverrideMCLTargetSoC:error:", on: client) {
+                var error: NSError?
+                ok = unsafeBitCast(client.method(for: sel), to: SetByte.self)(client, sel, 100, &error) && error == nil
+            }
+            cached.at = Date(timeIntervalSince1970: 0)
+            DispatchQueue.main.async { done(ok) }
+        }
     }
 
     private static func selector(_ name: String, on client: NSObject) -> Selector? {
@@ -82,16 +107,38 @@ final class BatteryGuard {
 
     private var hotSince: Date?
     private var lastAlert: Date = .distantPast
+    /// "Charge to 100% once" was started just now, and macOS may still give the old limit.
+    private var fullOnceSince: TimeInterval = -.infinity
+    /// The next six in the morning.
+    var fullOnceEnds: Date?
 
-    func check(system: SystemSnapshot, apps: [AppUsage]) {
+    func startFullOnce(limit: Int) {
+        ChargeControl.chargeToFullOnce { [self] ok in
+            guard ok else { return }
+            (fullOnceSince, fullOnceEnds) = (ProcessInfo.processInfo.systemUptime, nil)
+            Prefs.shared.fullOnce = limit
+        }
+    }
+
+    func check(system: SystemSnapshot, apps: [AppUsage], sessions: [ClaudeSession]) {
         let p = system.power
+        if Prefs.shared.fullOnce > 0 {
+            let ends = fullOnceEnds ?? Calendar.current.nextDate(after: Date(), matching: DateComponents(hour: 6), matchingPolicy: .nextTime) ?? .distantFuture
+            fullOnceEnds = ends
+            // There is a limit again, the old one or a new one: the one time is over. It is over too when macOS should have
+            // brought the old one back and there is none: then somebody switched it off.
+            let isOver = p.limit != nil ? ProcessInfo.processInfo.systemUptime - fullOnceSince > 30 : p.hasBattery && !p.pluggedIn && Date() > ends
+            if isOver { (Prefs.shared.fullOnce, fullOnceEnds) = (0, nil) }
+        }
         let temp = p.batteryTemp > 0 ? p.batteryTemp : system.batteryTemp
         guard Prefs.shared.heatAlerts, p.hasBattery, temp >= Self.hot else { hotSince = nil; return }
         let since = hotSince ?? Date()
         hotSince = since
         guard Date().timeIntervalSince(since) >= 60, Date().timeIntervalSince(lastAlert) >= 30 * 60 else { return }
         lastAlert = Date()
-        let busiest = apps.max { $0.cpu + $0.gpu < $1.cpu + $1.gpu }
+        let app = apps.max { $0.cpu + $0.gpu < $1.cpu + $1.gpu }
+        let chat = app?.isAgent == true ? sessions.filter { $0.tool == app?.tool }.max { $0.cpu + $0.gpu < $1.cpu + $1.gpu } : nil
+        let busiest = chat.map { (name: "The chat “\($0.name)”", cpu: $0.cpu) } ?? app.map { (name: $0.name, cpu: $0.cpu) }
         let content = UNMutableNotificationContent()
         content.title = "Battery is hot: \(Int(temp.rounded()))°"
         content.body = (busiest.map { "\($0.name) is working hardest (\(Int($0.cpu.rounded()))% CPU). " } ?? "")
@@ -104,116 +151,75 @@ final class BatteryGuard {
     }
 }
 
-/// The battery's own screen: is it protected, the charge limit, heat alerts, health and wear.
+/// Under the battery's history: is it protected, where charging stops, and how worn it is.
 struct BatteryCare: View {
     @ObservedObject var monitor: Monitor
     @ObservedObject var prefs: Prefs
+    /// The limit you just chose. macOS needs a moment to say the same.
+    @State private var chosen: Int?
 
     var body: some View {
         let p = monitor.system.power
         let temp = p.batteryTemp > 0 ? p.batteryTemp : monitor.system.batteryTemp
-        let limit = ChargeLimit.current()
-        let warm = temp >= 35
-        let protected = limit != nil && !warm
+        let once = prefs.fullOnce >= 50, limit = chosen ?? (once ? prefs.fullOnce : p.limit ?? 100)
         VStack(spacing: 0) {
-            // Verdict first.
-            HStack(spacing: 10) {
-                Image(systemName: protected ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                    .font(.system(size: 20))
-                    .foregroundStyle(protected ? Theme.lime : Theme.orange)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(protected ? "Battery is protected" : warm ? "Battery is running warm" : "Battery charges to full")
-                        .font(Theme.regular(13)).foregroundStyle(.white)
-                    Text(protected ? "Kept below full and cool, the two things that slow wear most"
-                         : warm ? "Heat wears a battery fastest. Close heavy apps or give it air"
-                         : "Set a charge limit so it doesn't sit at 100% on the adapter")
-                        .font(Theme.light(10)).foregroundStyle(Theme.dim).fixedSize(horizontal: false, vertical: true)
+            Text(sentence(limit: limit, temp: temp, once: once ? p : nil)).font(Theme.sentence).lineSpacing(2).lineLimit(2)
+                .frame(width: Theme.width, height: 56, alignment: .leading)
+            Rule(color: Theme.line).frame(width: Theme.width)
+            if ChargeControl.isAvailable {
+                Line(title: "Stop charging at") {
+                    Words(options: ChargeControl.choices.map { ($0, $0 >= 100 ? "Off" : "\($0)%") }, selection: Binding(get: { limit }, set: choose), spacing: 12)
                 }
-                Spacer(minLength: 0)
+                if limit < 100 {
+                    Line(title: "Charge to 100% once") {
+                        if once { word("Cancel") { choose(limit) } }
+                        else { word("Start") { BatteryGuard.shared.startFullOnce(limit: limit) } }
+                    }
+                    .help("For a long day away from power. After six the next morning, macOS brings the limit back when you unplug")
+                }
+            } else {
+                Line(title: "Stop charging early") {
+                    word("Battery settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension") { PanelController.leave(for: url) }
+                    }
+                }
             }
-            .padding(12)
-
-            divider
-            chargeLimitRow(p: p, limit: limit)
-            divider
-            row("thermometer.medium", "Heat alert",
-                detail: "Notify me at \(Int(BatteryGuard.hot))° with the app heating it · now \(temp > 0 ? "\(Int(temp.rounded()))°" : "--")") {
-                LimeSwitch(isOn: Binding(get: { prefs.heatAlerts }, set: { on in
+            Line(title: "Tell me when it gets hot", caption: "from \(Int(BatteryGuard.hot))°") {
+                Switch(label: "Tell me when it gets hot", isOn: Binding(get: { prefs.heatAlerts }, set: { on in
                     prefs.heatAlerts = on
                     if on { BatteryGuard.requestPermission() }
                 }))
             }
-            divider
-            row("heart.text.square", "Health",
-                detail: p.capacityDesign > 0 ? "Holds \(p.capacityNow) of \(p.capacityDesign) mAh it had new" : "Capacity compared with new") {
-                Text(p.health > 0 ? "\(Int((p.health * 100).rounded()))%" : "--").font(Theme.regular(13)).monospacedDigit()
-                    .foregroundStyle(p.health > 0 && p.health < 0.8 ? Theme.orange : .white)
+            Line(title: "Health", caption: p.capacityDesign > 0 ? "\(p.capacityNow) of \(p.capacityDesign) mAh" : nil, share: p.health) {
+                Text(p.health > 0 ? Fmt.percent(p.health) : "no reading").font(Theme.strong)
             }
-            divider
-            row("arrow.triangle.2.circlepath", "Cycles",
-                detail: "Full charges used so far; Apple rates Mac batteries for 1,000") {
-                Text(p.cycleCount > 0 ? "\(p.cycleCount)" : "--").font(Theme.regular(13)).monospacedDigit().foregroundStyle(.white)
+            Line(title: "Charge cycles", caption: "of 1,000", share: Double(p.cycleCount) / 1000) {
+                Text(p.cycleCount > 0 ? "\(p.cycleCount)" : "no reading").font(Theme.strong)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        .onChange(of: p.limit) { chosen = nil }
     }
 
-    @State private var fullOnce = false
-
-    /// The limit as segments (80 ... Off), plus "Charge to 100% once" for days you need it all.
-    private func chargeLimitRow(p: PowerInfo, limit: Int?) -> some View {
-        let current = ChargeControl.limit() ?? 100
-        let charging = fullOnce && p.pluggedIn && p.batteryPercent < 99
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Image(systemName: "bolt.batteryblock").font(.system(size: 12)).foregroundStyle(Theme.lime.opacity(0.85)).frame(width: 18)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Charge limit").font(Theme.regular(12)).foregroundStyle(.white)
-                    Text(charging ? "Charging to 100% this once, then back to \(current)%"
-                         : limit.map { "Stops charging at \($0)% on the adapter" } ?? "Off: charges to 100% every time")
-                        .font(Theme.light(9.5)).foregroundStyle(charging ? Theme.lime.opacity(0.85) : Theme.faint).lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                Text(limit.map { "\($0)%" } ?? "Off").font(Theme.regular(13)).monospacedDigit()
-                    .foregroundStyle(limit == nil ? Theme.orange : Theme.lime)
-            }
-            if ChargeControl.isAvailable {
-                Segments(options: ChargeControl.choices().map { ($0, $0 >= 100 ? "Off" : "\($0)%") },
-                         selection: Binding(get: { current }, set: { value in
-                             ChargeControl.setLimit(value)
-                             fullOnce = false
-                             monitor.objectWillChange.send()
-                         }))
-                if limit != nil {
-                    OutlineButton(title: charging ? "Charging to 100% once" : "Charge to 100% once", symbol: "bolt.fill", active: charging) {
-                        fullOnce = ChargeControl.chargeToFullOnce()
-                        monitor.objectWillChange.send()
-                    }
-                    .disabled(charging)
-                    .help("For a long day away from power. The limit comes back after this charge.")
-                }
-            } else {
-                QuietButton(title: "Open Battery settings", symbol: "gearshape", size: 10.5) {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension") { NSWorkspace.shared.open(url) }
-                }
-            }
+    private func sentence(limit: Int, temp: Double, once: PowerInfo?) -> String {
+        if let once {
+            return (once.batteryPercent >= 99 ? "Full this once." : once.pluggedIn ? "Charging to 100% this once." : "It can charge to 100% this once.")
+                + " After that it stops at \(limit)% again."
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        if temp >= 35 { return "It is \(Int(temp.rounded()))° warm, and heat wears it. Close heavy apps or give your Mac some air." }
+        return limit < 100 ? "Protected. It stops charging at \(limit)% and stays cool." : "It charges to 100%. A limit makes it last longer."
     }
 
-    private var divider: some View { Rectangle().fill(Theme.hairline).frame(height: 1).padding(.leading, 40) }
-
-    private func row<Trailing: View>(_ symbol: String, _ title: String, detail: String, @ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(Theme.lime.opacity(0.85)).frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(Theme.regular(12)).foregroundStyle(.white)
-                Text(detail).font(Theme.light(9.5)).foregroundStyle(Theme.faint).lineLimit(1).minimumScaleFactor(0.85)
-            }
-            Spacer(minLength: 6)
-            trailing()
+    private func choose(_ percent: Int) {
+        chosen = percent
+        prefs.fullOnce = 0
+        ChargeControl.setLimit(percent) {
+            monitor.tick(forceScan: false)
+            // Should macOS not have taken it, the page must not go on saying so.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 10) { if chosen == percent { chosen = nil } }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+
+    private func word(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Text(title).font(Theme.smallStrong).frame(height: 20) }.buttonStyle(Acts())
     }
 }

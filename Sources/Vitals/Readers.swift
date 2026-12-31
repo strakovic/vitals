@@ -9,7 +9,6 @@ import IOKit
 
 final class CPUReader {
     private var previous: [[UInt32]] = []
-    let efficiencyCores: Int = sysctlInt("hw.perflevel1.logicalcpu") ?? 0
 
     /// Total busy share (0...1) and one value per core, since the last call.
     func read() -> (total: Double, cores: [Double]) {
@@ -49,8 +48,9 @@ final class CPUReader {
 struct MemoryInfo {
     var used: UInt64 = 0
     var total: UInt64 = 0
-    var compressed: UInt64 = 0
     var swap: UInt64 = 0
+    /// Bytes moved between memory and the disk since start-up. How fast this grows is how hard the Mac is swapping.
+    var swapped: UInt64 = 0
     /// 1 normal, 2 warning, 4 critical (kern.memorystatus_vm_pressure_level).
     var pressure: Int = 1
     var share: Double { total > 0 ? Double(used) / Double(total) : 0 }
@@ -72,7 +72,7 @@ enum MemoryReader {
             // Same sum Activity Monitor calls Memory Used: app memory + wired + compressed.
             let app = UInt64(stats.internal_page_count) &- UInt64(stats.purgeable_count)
             info.used = (app + UInt64(stats.wire_count) + UInt64(stats.compressor_page_count)) * page
-            info.compressed = UInt64(stats.compressor_page_count) * page
+            info.swapped = (stats.swapins + stats.swapouts) * page
         }
         var swap = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
@@ -188,7 +188,6 @@ final class ThermalReader {
         return readAll()
     }
 
-
     /// Every sensor's reading in degrees Celsius, skipping obviously bogus ones.
     func readAll() -> [(name: String, celsius: Double)] {
         guard let copyEvent, let getFloat else { return [] }
@@ -202,13 +201,13 @@ final class ThermalReader {
         return result
     }
 
-    /// CPU die temperature (hottest "tdie" sensor), battery temperature, and the hottest of all.
-    func read() -> (cpu: Double, battery: Double, hottest: Double) {
+    /// The temperature of the chip (its hottest sensor) and of the battery.
+    func read() -> (cpu: Double, battery: Double) {
         let all = readAll()
         let die = all.filter { $0.name.lowercased().contains("tdie") }.map(\.celsius)
         let cpu = die.max() ?? all.filter { $0.name.hasPrefix("PMU") }.map(\.celsius).max() ?? 0
         let battery = all.first { $0.name.lowercased().contains("battery") }?.celsius ?? 0
-        return (cpu, battery, all.map(\.celsius).max() ?? 0)
+        return (cpu, battery)
     }
 }
 
@@ -221,8 +220,6 @@ struct PowerInfo {
     var charging = false
     var pluggedIn = false
     var hasBattery = false
-    /// Minutes, when macOS has an estimate.
-    var timeRemaining: Int?
     var cycleCount = 0
     /// Full charge today as a share of the battery's design capacity (0...1), 0 if unknown.
     var health: Double = 0
@@ -231,8 +228,8 @@ struct PowerInfo {
     /// Full charge today and when new, in mAh.
     var capacityNow = 0
     var capacityDesign = 0
-    /// On the adapter, not full, and macOS chose not to charge (a charge limit or optimized charging).
-    var held = false
+    /// Where macOS stops charging (System Settings > Battery > Charging), in percent. nil when it charges to full.
+    var limit: Int?
 }
 
 enum PowerReader {
@@ -242,12 +239,10 @@ enum PowerReader {
         guard battery != 0 else { return info }
         defer { IOObjectRelease(battery) }
         info.hasBattery = true
+        info.limit = ChargeControl.limit().flatMap { $0 < 100 ? $0 : nil }
         info.batteryPercent = (property(battery, "CurrentCapacity") as? NSNumber)?.doubleValue ?? 0
         info.charging = (property(battery, "IsCharging") as? Bool) ?? false
         info.pluggedIn = (property(battery, "ExternalConnected") as? Bool) ?? false
-        if let minutes = (property(battery, "TimeRemaining") as? NSNumber)?.intValue, minutes > 0, minutes < 6000 {
-            info.timeRemaining = minutes
-        }
         info.cycleCount = (property(battery, "CycleCount") as? NSNumber)?.intValue ?? 0
         if let data = property(battery, "BatteryData") as? [String: Any] {
             let design = (data["DesignCapacity"] as? NSNumber)?.doubleValue ?? 0
@@ -262,13 +257,9 @@ enum PowerReader {
         if info.batteryTemp == 0, let t = (property(battery, "Temperature") as? NSNumber)?.doubleValue, t > 0 {
             info.batteryTemp = t / 100
         }
-        if info.pluggedIn, !info.charging, info.batteryPercent < 99,
-           let charger = property(battery, "ChargerData") as? [String: Any],
-           ((charger["NotChargingReason"] as? NSNumber)?.intValue ?? 0) != 0 {
-            info.held = true
-        }
         if let telemetry = property(battery, "PowerTelemetryData") as? [String: Any],
-           let mw = (telemetry["SystemPowerIn"] as? NSNumber)?.doubleValue, mw > 0 {
+           // What the Mac itself uses. SystemPowerIn also has what goes into the battery while it charges.
+           let mw = ["SystemLoad", "SystemPowerIn"].lazy.compactMap({ (telemetry[$0] as? NSNumber)?.doubleValue }).first(where: { $0 > 0 }) {
             info.systemWatts = mw / 1000
         }
         if info.systemWatts == 0 || !info.pluggedIn {
@@ -283,36 +274,60 @@ enum PowerReader {
     }
 }
 
-// MARK: - Network and disk throughput (cumulative bytes; Monitor turns them into rates)
+// MARK: - Network and disk throughput (bytes; Monitor turns them into rates)
 
-enum NetworkReader {
-    static func totals() -> (received: UInt64, sent: UInt64) {
+struct NetworkReader {
+    /// macOS cuts these numbers to 32 bits for apps, so each begins at zero again after 4 GB.
+    struct Counters {
+        var received: UInt32, sent: UInt32, packets: UInt32
+
+        /// What came in between. With fewer packets than before, it is the connection that began anew.
+        func since(_ old: Counters) -> (received: UInt64, sent: UInt64) {
+            guard packets >= old.packets else { return (0, 0) }
+            return (UInt64(received &- old.received), UInt64(sent &- old.sent))
+        }
+    }
+    private var last: [UInt16: Counters] = [:]
+
+    /// Bytes since the last call.
+    mutating func read() -> (received: UInt64, sent: UInt64) {
         var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
         var length = 0
         guard sysctl(&mib, 6, nil, &length, nil, 0) == 0, length > 0 else { return (0, 0) }
         var buffer = [UInt8](repeating: 0, count: length)
         guard sysctl(&mib, 6, &buffer, &length, nil, 0) == 0 else { return (0, 0) }
+        var now: [UInt16: Counters] = [:]
         var received: UInt64 = 0, sent: UInt64 = 0
         buffer.withUnsafeBytes { raw in
             var offset = 0
             while offset + MemoryLayout<if_msghdr>.size <= length {
                 let header = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
-                if Int32(header.ifm_type) == RTM_IFINFO2 {
+                if Int32(header.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= length {
                     let message = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    if message.ifm_flags & IFF_LOOPBACK == 0 {
-                        received += message.ifm_data.ifi_ibytes
-                        sent += message.ifm_data.ifi_obytes
+                    // Not the Mac talking to itself, and not a VPN's tunnel: what goes through that also goes through the
+                    // real network, and would count twice.
+                    if message.ifm_flags & (IFF_LOOPBACK | IFF_POINTOPOINT) == 0 {
+                        let data = message.ifm_data
+                        let counters = Counters(received: UInt32(truncatingIfNeeded: data.ifi_ibytes), sent: UInt32(truncatingIfNeeded: data.ifi_obytes),
+                                                packets: UInt32(truncatingIfNeeded: data.ifi_ipackets) &+ UInt32(truncatingIfNeeded: data.ifi_opackets))
+                        if let more = last[message.ifm_index].map(counters.since) {
+                            received += more.received
+                            sent += more.sent
+                        }
+                        now[message.ifm_index] = counters
                     }
                 }
                 guard header.ifm_msglen > 0 else { break }
                 offset += Int(header.ifm_msglen)
             }
         }
+        last = now
         return (received, sent)
     }
 }
 
 enum DiskReader {
+    /// Since the start of the Mac.
     static func totals() -> (read: UInt64, written: UInt64) {
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator) == KERN_SUCCESS else { return (0, 0) }
@@ -320,7 +335,7 @@ enum DiskReader {
         var read: UInt64 = 0, written: UInt64 = 0
         var service = IOIteratorNext(iterator)
         while service != 0 {
-            if let stats = property(service, "Statistics") as? [String: Any] {
+            if !isImage(service), let stats = property(service, "Statistics") as? [String: Any] {
                 read += (stats["Bytes (Read)"] as? NSNumber)?.uint64Value ?? 0
                 written += (stats["Bytes (Write)"] as? NSNumber)?.uint64Value ?? 0
             }
@@ -328,6 +343,14 @@ enum DiskReader {
             service = IOIteratorNext(iterator)
         }
         return (read, written)
+    }
+
+    /// A disk image is a file on a real disk, so its traffic would count twice. The simulators of Xcode live in some.
+    private static func isImage(_ driver: io_registry_entry_t) -> Bool {
+        var device: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(driver, kIOServicePlane, &device) == KERN_SUCCESS else { return false }
+        defer { IOObjectRelease(device) }
+        return (IOObjectCopyClass(device)?.takeRetainedValue() as String?)?.contains("DiskImage") ?? false
     }
 }
 
@@ -344,6 +367,9 @@ func sysctlInt(_ name: String) -> Int? {
     return Int(value)
 }
 
+/// Seconds since the Mac started, the time it slept included. (`systemUptime` stands still while it sleeps.)
+func secondsWithSleep() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+
 /// Mach absolute time units to nanoseconds (they differ on Apple Silicon: 125/3).
 let machToNanos: Double = {
     var info = mach_timebase_info_data_t()
@@ -351,11 +377,3 @@ let machToNanos: Double = {
     return Double(info.numer) / Double(info.denom)
 }()
 
-
-/// The charge limit macOS itself enforces (System Settings > Battery > Charging), nil when off.
-enum ChargeLimit {
-    static func current() -> Int? {
-        guard let limit = ChargeControl.limit(), limit < 100 else { return nil }
-        return limit
-    }
-}

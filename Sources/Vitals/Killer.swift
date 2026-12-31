@@ -7,15 +7,25 @@ enum Killer {
     /// Groups that would take down the Mac's own UI or this app. Everything else, Claude included, can go.
     private static let protectedNames: Set<String> = [
         "loginwindow", "Dock", "SystemUIServer", "ControlCenter", "WindowManager", "WindowServer",
-        "launchd", "kernel_task", "Vitals", "NotificationCenter",
+        "launchd", "kernel_task", "Vitals", "NotificationCenter", "MenuBarAgent",
     ]
 
     static func canQuit(_ app: AppUsage) -> Bool {
-        if app.ownPids.isEmpty { return false }
+        if app.own.isEmpty || app.isSystem { return false }
         if protectedNames.contains(app.name) { return false }
         if app.id.hasSuffix("/Vitals.app") { return false }
-        if app.ownPids.contains(getpid()) { return false }
+        if app.own.contains(where: { $0.pid == getpid() }) { return false }
         return true
+    }
+
+    /// Fine to suggest stopping. Not the Finder, and not Claude, which may be in the middle of a task.
+    static func canSuggest(_ app: AppUsage) -> Bool {
+        canQuit(app) && !app.isAgent && !app.id.hasSuffix("/Finder.app") && !app.id.hasSuffix("/Claude.app")
+    }
+
+    /// Still there. For an app that's its window side; a helper that needs a second longer doesn't count.
+    static func isOpen(_ app: AppUsage) -> Bool {
+        app.id.hasSuffix(".app") ? NSWorkspace.shared.runningApplications.contains { $0.bundleURL?.path == app.id } : isAlive(app.own)
     }
 
     static func quit(_ app: AppUsage) {
@@ -25,84 +35,110 @@ enum Killer {
             running.forEach { $0.terminate() }
             return
         }
-        signal(app.ownPids, SIGTERM)
+        signal(app.own, SIGTERM)
     }
 
     static func force(_ app: AppUsage) {
         NSWorkspace.shared.runningApplications.filter { $0.bundleURL?.path == app.id }.forEach { $0.forceTerminate() }
-        signal(app.ownPids, SIGKILL)
+        signal(app.own, SIGKILL)
     }
 
-    static func stop(_ task: ClaudeTask) {
-        // Children first, so a shell doesn't respawn or report its child before it goes.
-        signal(Array(task.pids.reversed()), SIGTERM)
-        signal([task.pid], SIGTERM)
-    }
-
-    static func forceStop(_ task: ClaudeTask) { signal(task.pids + [task.pid], SIGKILL) }
-
-    /// Ends a whole agent session: its tasks first, then the agent itself.
+    /// Ends a whole agent session: everything it started, then the agent itself.
     static func stop(_ session: ClaudeSession) {
-        signal(session.tasks.flatMap { $0.pids.reversed() + [$0.pid] }, SIGTERM)
-        signal([session.pid], SIGTERM)
+        signal(session.tasks.flatMap(\.processes) + own(session), SIGTERM)
+        PauseKeeper.shared.resume(session.pid)      // paused work only hears about it once it runs again
+    }
+
+    /// Ends what a chat is running. The chat itself stays open, and so do the helpers it needs.
+    static func stopWork(of session: ClaudeSession) {
+        signal(session.tasks.filter { !$0.isHelper || $0.memory >= 300 << 20 || $0.cpu >= 5 }.flatMap(\.processes), SIGTERM)
+        PauseKeeper.shared.resume(session.pid)
     }
 
     static func forceStop(_ session: ClaudeSession) {
-        signal(session.tasks.flatMap { $0.pids + [$0.pid] } + [session.pid], SIGKILL)
+        signal(session.tasks.flatMap(\.processes) + own(session), SIGKILL)
     }
 
-    static func isAlive(_ pids: [pid_t]) -> Bool {
-        pids.contains { Darwin.kill($0, 0) == 0 }
-    }
+    /// The agent's own process.
+    static func own(_ session: ClaudeSession) -> [ProcessRef] { [session.process ?? ProcessRef(pid: session.pid)].compactMap { $0 } }
 
-    private static func signal(_ pids: [pid_t], _ sig: Int32) {
-        for pid in Set(pids) where pid > 1 && pid != getpid() { Darwin.kill(pid, sig) }
+    static func isAlive(_ processes: [ProcessRef]) -> Bool { processes.contains(where: \.isAlive) }
+
+    static func end(_ processes: [ProcessRef]) { signal(processes, SIGTERM) }
+
+    /// Only to the very processes that were on the list, never to a stranger that got the same number since.
+    private static func signal(_ processes: [ProcessRef], _ sig: Int32) {
+        for process in processes where process.pid > 1 && process.pid != getpid() && process.isAlive { Darwin.kill(process.pid, sig) }
     }
 }
 
-/// Keeps a list's order still while the pointer is on it, and otherwise lets it change only
-/// every few seconds, so rows don't jump out from under the mouse.
-struct StableOrder<ID: Hashable> {
-    private(set) var ids: [ID] = []
+/// Keeps a list's order still while the pointer is on it, and otherwise lets it change only every few seconds, so rows don't
+/// jump out from under the mouse. What ends in the meantime keeps its place too, and what is new waits: with a row less or
+/// more, another one would move right under your click.
+struct StableOrder<Item: Identifiable> {
+    struct Row: Identifiable {
+        var item: Item
+        /// It has ended. These are its last numbers.
+        var isGone = false
+        var id: Item.ID { item.id }
+    }
+
+    private var ids: [Item.ID] = []
+    private var known: [Item.ID: Item] = [:]
     private var last: Date = .distantPast
 
-    /// `ranked` is the fresh order. Returns true when the order actually changed.
-    @discardableResult
-    mutating func update(_ ranked: [ID], frozen: Bool, every seconds: TimeInterval, force: Bool = false) -> Bool {
-        let present = Set(ranked)
-        let old = ids
-        if force || ids.isEmpty || (!frozen && Date().timeIntervalSince(last) >= seconds) {
-            ids = ranked
+    /// `ranked` is the fresh order.
+    mutating func update(_ ranked: [Item], frozen: Bool, every seconds: TimeInterval, force: Bool = false) {
+        let fresh = Self.byID(ranked)
+        // A list that was never filled takes everything, also under the pointer. One that was filled with nothing holds still like any other.
+        if force || last == .distantPast || (!frozen && (ids.isEmpty || Date().timeIntervalSince(last) >= seconds)) {
+            ids = ranked.map(\.id)
             last = Date()
-        } else {
-            // Hold everyone where they are; drop what's gone, add newcomers at the end.
-            let kept = ids.filter(present.contains)
-            let keptSet = Set(kept)
-            ids = kept + ranked.filter { !keptSet.contains($0) }
+        } else if !frozen {
+            // Everyone stays where they are, newcomers go to the end.
+            ids.removeAll { fresh[$0] == nil }
+            let old = Set(ids)
+            ids += ranked.map(\.id).filter { !old.contains($0) }
         }
-        return ids != old
+        known = frozen ? known.merging(fresh) { $1 } : fresh
     }
+
+    /// The pointer comes onto the list. What ended before that has no row any more, and must not get one back under it.
+    mutating func hold(_ now: [Item]) {
+        let open = Set(now.map(\.id))
+        ids.removeAll { !open.contains($0) }
+    }
+
+    /// From the top to the bottom, with the numbers of now.
+    func rows(_ ranked: @autoclosure () -> [Item], now: [Item], frozen: Bool) -> [Row] {
+        if last == .distantPast || (ids.isEmpty && !frozen) { return ranked().map { Row(item: $0) } }           // the very first time it is drawn
+        let fresh = Self.byID(now)
+        return ids.compactMap { id in fresh[id].map { Row(item: $0) } ?? (frozen ? known[id].map { Row(item: $0, isGone: true) } : nil) }
+    }
+
+    private static func byID(_ items: [Item]) -> [Item.ID: Item] { Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
 }
 
-/// Shuts iOS Simulators down once Claude has been idle for a while. Sessions boot simulators to
+/// Shuts iOS Simulators down once the chats have had nothing to do for a while. They boot simulators to
 /// build and test, then move on and leave them running at 6 to 7 GB each.
-final class SimulatorJanitor: ObservableObject {
+final class SimulatorJanitor {
     static let shared = SimulatorJanitor()
     static let idleMinutes: Double = 10
 
-    @Published private(set) var lastShutdown: Date?
-    private var lastBusy = Date()
+    /// When a chat last worked. nil until one did: without AI at work the simulators are yours.
+    private var lastBusy: Date?
     private var working = false
 
     /// Called after every sample on the main thread.
     func check(sessions: [ClaudeSession], apps: [AppUsage]) {
-        if sessions.contains(where: \.isBusy) { lastBusy = Date(); return }
-        guard Prefs.shared.autoSimulators, !working,
+        if sessions.contains(where: \.isWorking) || !PauseKeeper.shared.pauses.isEmpty { lastBusy = Date(); return }
+        guard Prefs.shared.autoSimulators, !working, let lastBusy,
               let sims = apps.first(where: { $0.id == ProcessScanner.simulatorsKey }), sims.memory > 0,
               Date().timeIntervalSince(lastBusy) >= Self.idleMinutes * 60 else { return }
-        // You are using the Simulator yourself: leave it alone.
-        if NSWorkspace.shared.frontmostApplication?.bundleURL?.path == ProcessScanner.simulatorApp {
-            lastBusy = Date()
+        // You are using the Simulator yourself, or Xcode, which runs your app in it: leave it alone.
+        let front = NSWorkspace.shared.menuBarOwningApplication?.bundleURL?.path ?? ""
+        if front == ProcessScanner.simulatorApp || front.hasSuffix("/Xcode.app") {
+            self.lastBusy = Date()
             return
         }
         shutdownAll()
@@ -121,8 +157,7 @@ final class SimulatorJanitor: ObservableObject {
             DispatchQueue.main.async {
                 NSWorkspace.shared.runningApplications
                     .filter { $0.bundleURL?.path == ProcessScanner.simulatorApp }.forEach { $0.terminate() }
-                self.lastShutdown = Date()
-                self.lastBusy = Date()
+                self.lastBusy = nil
                 self.working = false
                 done?()
             }

@@ -34,14 +34,19 @@ if [[ "${1:-}" == "install" ]]; then
   AGENT=~/Library/LaunchAgents/$LABEL.plist
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
   pkill -x Vitals 2>/dev/null || true
-  while pgrep -x Vitals >/dev/null; do sleep 0.2; done
+  for _ in {1..50}; do pgrep -x Vitals >/dev/null || break; sleep 0.2; done     # it puts everything back and saves first
+  pkill -9 -x Vitals 2>/dev/null || true
   mkdir -p ~/Library/LaunchAgents
   rm -rf ~/Applications/Vitals.app   # older installs lived here
   rm -rf /Applications/Vitals.app
   cp -R "$APP" /Applications/
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Vitals.app
   sed "s|__APP__|/Applications/Vitals.app|" Resources/LaunchAgent.plist > "$AGENT"
-  launchctl bootstrap "$DOMAIN" "$AGENT"
+  if [[ "$(launchctl print-disabled "$DOMAIN")" == *"\"$LABEL\" => disabled"* ]]; then
+    open /Applications/Vitals.app      # "Open at login" is off, and then launchd refuses to start it
+  else
+    launchctl bootstrap "$DOMAIN" "$AGENT"
+  fi
   echo "Installed to /Applications/Vitals.app, started at login by $AGENT"
 fi
 

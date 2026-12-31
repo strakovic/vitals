@@ -3,6 +3,10 @@ import SwiftUI
 
 let args = CommandLine.arguments
 
+if args.contains("--guard") { Guard.watch() }
+
+if args.contains("--lid-test") { LidSleep.test(); exit(0) }
+
 if args.contains("--timing") {
     // How long each reader takes, averaged over 20 runs.
     func time(_ name: String, _ body: () -> Void) {
@@ -16,11 +20,12 @@ if args.contains("--timing") {
     time("gpu+pids") { _ = GPUReader.read(perProcess: true) }
     time("thermal") { _ = thermal.read() }
     time("power") { _ = PowerReader.read() }
-    time("net") { _ = NetworkReader.totals() }
+    var network = NetworkReader()
+    time("net") { _ = network.read() }
     time("disk") { _ = DiskReader.totals() }
     time("sessions") { _ = ClaudeSessions.read() }
     let sessions = ClaudeSessions.read()
-    time("scan") { _ = scanner.scan(gpuTimes: [:], sessions: sessions) }
+    time("scan") { _ = scanner.scan(gpuTimes: [:], sessions: sessions, busy: 100) }
     exit(0)
 }
 
@@ -29,23 +34,24 @@ if args.contains("--dump") {
     let thermal = ThermalReader()
     for s in thermal.readEverything() { print(String(format: "  %-28@ %.1f°C", s.name as NSString, s.celsius)) }
     let cpu = CPUReader(); _ = cpu.read()
+    var network = NetworkReader(); _ = network.read()
     let scanner = ProcessScanner()
     var sessions = ClaudeSessions.read()
-    _ = scanner.scan(gpuTimes: GPUReader.read(perProcess: true).timeByPid, sessions: sessions)
+    _ = scanner.scan(gpuTimes: GPUReader.read(perProcess: true).timeByPid, sessions: sessions, busy: 100)
     Thread.sleep(forTimeInterval: 2)
     let c = cpu.read()
     let g = GPUReader.read(perProcess: true)
     let m = MemoryReader.read()
     let p = PowerReader.read()
-    print("CPU", Fmt.percent(c.total), c.cores.map { Fmt.percent($0) }, "E cores", cpu.efficiencyCores)
+    print("CPU", Fmt.percent(c.total), c.cores.map { Fmt.percent($0) })
     print("GPU", Fmt.percent(g.utilization), Fmt.bytes(g.memory), "clients", g.timeByPid.count)
     print("RAM", Fmt.bytes(m.used), "/", Fmt.bytes(m.total), "swap", Fmt.bytes(m.swap), "pressure", m.pressure)
     print("Temp", thermal.read())
     print("Power", p)
-    print("Net", NetworkReader.totals(), "Disk", DiskReader.totals())
+    print("Net in 2 s", network.read(), "Disk", DiskReader.totals())
     let t0 = Date()
     sessions = ClaudeSessions.read()
-    let result = scanner.scan(gpuTimes: g.timeByPid, sessions: sessions)
+    let result = scanner.scan(gpuTimes: g.timeByPid, sessions: sessions, busy: c.total * 100)
     print("scan took", Int(Date().timeIntervalSince(t0) * 1000), "ms")
     for a in result.apps.sorted(by: { $0.cpu > $1.cpu }).prefix(15) {
         print(String(format: "  %-26@ cpu %6.1f  gpu %5.1f  %9@  %5.2fW  x%d", a.name as NSString, a.cpu, a.gpu, Fmt.bytes(a.memory) as NSString, a.watts, a.processes))
@@ -70,6 +76,7 @@ if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let monitor = Monitor()
     let prefs = Prefs.shared
+    KeepAwake.shared.pretending = true          // a picture must not touch what the real Vitals holds
     if args.contains("--demo") {
         monitor.loadDemo()
     } else {
@@ -90,14 +97,28 @@ if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
         host.cacheDisplay(in: host.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
     }
-    for tab in PanelTab.allCases {
-        save(PanelView(monitor: monitor, prefs: prefs, tab: tab), "panel-\(tab.rawValue)")
+    let height = ProcessInfo.processInfo.environment["VITALS_HEIGHT"].flatMap(Double.init).map { CGFloat($0) }       // preview a small screen
+    func panel(_ screen: PanelState.Screen, _ name: String) {
+        save(PanelView(monitor: monitor, prefs: prefs, state: PanelState(screen)).frame(height: height), name)
     }
-        save(PanelView(monitor: monitor, prefs: prefs, boosting: true), "panel-boost")
-    // The whole Settings tab, unscrolled, to check everything below the fold.
-    save(BarSettings(monitor: monitor, prefs: prefs).frame(width: 392, height: 900).background(Theme.base).preferredColorScheme(.dark), "settings-full")
-    for metric in [Metric.cpu, .temp, .net, .claude, .battery] {
-        save(PanelView(monitor: monitor, prefs: prefs, detail: metric), "detail-\(metric.rawValue)")
+    panel(.main, "panel-main")
+    panel(.boost, "panel-boost")
+    panel(.settings, "panel-settings")
+    for metric in [Metric.cpu, .temp, .net, .battery] { panel(.history(metric), "history-\(metric.rawValue)") }
+    if args.contains("--demo") {
+        Help.shared.monitor = monitor
+        for (name, lag) in Help.examples {
+            Help.shared.pretend(lag)
+            panel(.main, "slow-\(name)")
+            save(HelpCard(), "card-\(name)")
+        }
+        Help.shared.pretendPaused()
+        panel(.main, "slow-paused")
+        for dark in [true, false] {
+            let image = BarRenderer.render(monitor, prefs: prefs, dark: dark, reversed: true)
+            save(Image(nsImage: image).padding(8).background(dark ? Color(white: 0.12) : Color(white: 0.92)), "bar-reversed-\(dark ? "dark" : "light")")
+        }
+        Help.shared.pretend(nil)
     }
     let saved = prefs.bar
     prefs.bar = [.cpu, .gpu, .ram, .temp, .power, .net, .battery, .claude]
@@ -111,7 +132,10 @@ if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
     exit(0)
 }
 
+// Without a window macOS would put Vitals to sleep between two readings (App Nap), and a click would have to wake it first.
+let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "The numbers in the menu bar")
 let app = NSApplication.shared
+guard OnlyOne.isMe() else { exit(0) }        // before anything else is read, written or put back
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Starts Vitals at login and brings it back if it crashes. Quitting it from the panel keeps it quit. -->
+<!-- Starts Vitals at login and brings it back if it crashes. Quitting it from the panel keeps it quit.
+     Started as an app, not as a service: launchd holds a service at priority 31, behind every build and export, and a click
+     on a busy Mac would wait for them. An app gets 46, like the Dock. -->
 <plist version="1.0">
 <dict>
     <key>Label</key><string>app.diferent.Vitals</string>
@@ -9,7 +11,7 @@
     <key>RunAtLoad</key><true/>
     <key>KeepAlive</key>
     <dict><key>SuccessfulExit</key><false/></dict>
-    <key>ProcessType</key><string>Interactive</string>
+    <key>POSIXSpawnType</key><string>App</string>
     <key>LimitLoadToSessionType</key><string>Aqua</string>
 </dict>
 </plist>
