@@ -5,8 +5,9 @@ import SwiftUI
 /// One Vitals at a time. Should two start in the same moment (at login, from a login item and by hand), the one that gets
 /// this lock stays. macOS opens the lock when its owner ends, in whatever way that happens.
 ///
-/// A newer version takes over from an older one, so an update works while Vitals runs. Is it the same version, then you
-/// opened Vitals a second time and want to see it: the one that runs opens its panel.
+/// A newer version takes over from an older one, so an update works while Vitals runs. The one in Applications takes over
+/// from one that was only tried, in the disk image or in Downloads. Is it the same version otherwise, then you opened
+/// Vitals a second time and want to see it: the one that runs opens its panel.
 enum OnlyOne {
     static let show = Notification.Name((Bundle.main.bundleIdentifier ?? "Vitals") + ".show")
 
@@ -23,7 +24,9 @@ enum OnlyOne {
             var text = [UInt8](repeating: 0, count: 16)
             let length = pread(file, &text, text.count, 0)
             let theirs = Int(String(decoding: text.prefix(max(0, length)), as: UTF8.self)) ?? 0      // nothing in it: the first 1.3
-            guard theirs < mine, retire(others), !isTaken() else {
+            let movesIn = theirs == mine && LoginItem.isInstalled(Bundle.main.bundlePath)
+                && others.contains { !LoginItem.isInstalled($0.bundleURL?.path ?? "") }
+            guard theirs < mine || movesIn, retire(others), !isTaken() else {
                 if !others.isEmpty {
                     DistributedNotificationCenter.default().postNotificationName(show, object: nil, userInfo: nil, deliverImmediately: true)
                     usleep(200_000)                 // on its way before we are gone
@@ -226,14 +229,18 @@ enum LoginItem {
         } else if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
     }
 
+    static func isInstalled(_ path: String) -> Bool {
+        path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
+    }
+
     /// At every start. The first one from Applications adds the login item. A copy in a disk image or in Downloads is only
     /// being tried, and must not come up at every login. Returns true for the very first start of a downloaded Vitals.
     static func welcome() -> Bool {
         let defaults = UserDefaults.standard, asked = "askedLoginItem", met = "welcomed"
         guard !hasLaunchAgent else { return false }
-        let isNew = !defaults.bool(forKey: asked) && !defaults.bool(forKey: met), place = Bundle.main.bundlePath
+        let isNew = !defaults.bool(forKey: asked) && !defaults.bool(forKey: met)
         defaults.set(true, forKey: met)
-        if !defaults.bool(forKey: asked), place.hasPrefix("/Applications/") || place.hasPrefix(NSHomeDirectory() + "/Applications/") {
+        if !defaults.bool(forKey: asked), isInstalled(Bundle.main.bundlePath) {
             defaults.set(true, forKey: asked)
             set(true)
         }

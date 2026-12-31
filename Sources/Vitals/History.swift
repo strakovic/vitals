@@ -299,13 +299,19 @@ final class HistoryStore {
         func lively(_ x: Double, _ base: Double, _ swing: Double, _ seed: Double) -> Double {
             base + swing * (sin(x / 7 + seed) * 0.6 + sin(x / 2.3 + seed * 2) * 0.25 + sin(x / 1.1 + seed * 3) * 0.15)
         }
+        // With VITALS_HOT the Mac got hot in the last half hour, and lost speed.
+        let hot = ProcessInfo.processInfo.environment["VITALS_HOT"] != nil
+        func toward(_ end: Double, _ v: Double, _ t: Double) -> Double {
+            let x = hot ? max(0, 1 - (now - t) / 1800) : 0
+            return v + (end - v) * x * x * (3 - 2 * x)
+        }
         func point(_ t: Double, _ i: Double, _ x: Double? = nil) -> HistoryPoint {
             HistoryPoint(t: t, v: Values([
                 "cpu": x.map { lively($0, 32, 16, 1) } ?? value(i, 30, 16, 1), "gpu": x.map { lively($0, 24, 12, 2) } ?? value(i, 22, 12, 2),
-                "ram": x.map { lively($0, 68, 2.5, 3) } ?? value(i, 68, 4, 3), "temp": value(i, 56, 5, 4),
+                "ram": x.map { lively($0, 68, 2.5, 3) } ?? value(i, 68, 4, 3), "temp": toward(91, value(i, 56, 5, 4), t),
                 "power": value(i, 12, 5, 5), "netIn": value(i, 1.6e6, 1.2e6, 6), "netOut": value(i, 2e5, 1.5e5, 7),
                 "diskRead": value(i, 1e7, 8e6, 8), "diskWrite": value(i, 5e6, 4e6, 9), "battery": 80, "claude": value(i, 2, 1, 10).rounded(),
-                "body": value(i, 33, 2, 11), "lost": max(0, value(i, 6, 30, 12) - 14),
+                "body": toward(39, value(i, 33, 2, 11), t), "lost": toward(30, max(0, value(i, 6, 30, 12) - 14), t),
             ]), top: top)
         }
         // These places in the waves end close to what the demo shows as "now".

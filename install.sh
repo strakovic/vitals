@@ -10,6 +10,10 @@ fi
 
 URL="https://github.com/strakovic/vitals/releases/latest/download/Vitals.zip"
 DEST="/Applications"
+if [[ -d "$DEST/Vitals.app" && ! -w "$DEST" && ! -d "$HOME/Applications/Vitals.app" ]]; then      # a second copy next to it would not help
+  echo "This account may not change Vitals in Applications. Download Vitals.dmg and drag the new one in. macOS asks for an admin password." >&2
+  exit 1
+fi
 # Where Vitals already is, or else in Applications if you may write there.
 [[ -w "$DEST" && ! ( -d "$HOME/Applications/Vitals.app" && ! -d "$DEST/Vitals.app" ) ]] || { DEST="$HOME/Applications"; mkdir -p "$DEST"; }
 TMP="$(mktemp -d)"

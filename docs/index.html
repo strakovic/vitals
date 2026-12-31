@@ -4,625 +4,237 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vitals · Your Mac's vital signs</title>
-<meta name="description" content="CPU, GPU, memory, heat, battery and every AI agent you run, live in your Mac's menu bar. Native, tiny, private, free and open source.">
+<meta name="description" content="CPU, GPU, memory, heat and every AI chat you run, in your Mac's menu bar. When the Mac gets slow, Vitals tells you why. Native, tiny, private, free and open source.">
+<link rel="canonical" href="https://strakovic.github.io/vitals/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://strakovic.github.io/vitals/">
 <meta property="og:title" content="Vitals · Your Mac's vital signs">
-<meta property="og:description" content="CPU, GPU, memory, heat, battery and every AI agent you run, live in the menu bar. Free and open source.">
-<meta property="og:image" content="https://strakovic.github.io/vitals/assets/icon.png">
-<meta name="theme-color" content="#0a0b09">
-<link rel="icon" href="assets/icon.png">
-<link rel="stylesheet" href="live.css">
-<style>
-  :root {
-    --bg: #0a0b09;
-    --bg2: #111310;
-    --card: rgba(255,255,255,.045);
-    --line: rgba(255,255,255,.08);
-    --text: #f3f5ee;
-    --dim: rgba(243,245,238,.58);
-    --faint: rgba(243,245,238,.34);
-    --lime: #d5ff5f;
-    --green: #399947;
-    --blue: #73adff;
-    --purple: #bd8cff;
-    --radius: 22px;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Inter, system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font-family: var(--sans);
-    -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
-    line-height: 1.5;
-  }
-  a { color: inherit; text-decoration: none; }
-  img { display: block; max-width: 100%; }
-  .wrap { width: min(1160px, 100% - 40px); margin: 0 auto; }
-  .caps { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--lime); }
-
-  /* Nav */
-  nav {
-    position: fixed; inset: 0 0 auto 0; z-index: 50;
-    backdrop-filter: saturate(160%) blur(18px); -webkit-backdrop-filter: saturate(160%) blur(18px);
-    background: rgba(10,11,9,.62); border-bottom: 1px solid transparent; transition: border-color .3s;
-  }
-  nav.scrolled { border-bottom-color: var(--line); }
-  nav .wrap { display: flex; align-items: center; height: 60px; gap: 28px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -.01em; }
-  .brand img { width: 28px; height: 28px; }
-  nav .links { display: flex; gap: 24px; margin-left: auto; font-size: 14px; color: var(--dim); }
-  nav .links a:hover { color: var(--text); }
-  .btn {
-    display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 999px;
-    font-weight: 600; font-size: 14.5px; transition: transform .2s, box-shadow .25s, background .2s;
-  }
-  .btn-lime { background: linear-gradient(135deg, var(--lime), #9be05a 60%, var(--green)); color: #10120d; box-shadow: 0 0 0 0 rgba(213,255,95,.0); }
-  .btn-lime:hover { transform: translateY(-1px); box-shadow: 0 10px 40px -8px rgba(213,255,95,.55); }
-  .btn-ghost { border: 1px solid var(--line); color: var(--text); background: rgba(255,255,255,.03); }
-  .btn-ghost:hover { background: rgba(255,255,255,.08); }
-  nav .btn { height: 34px; font-size: 13.5px; padding: 0 14px; }
-
-  /* Hero */
-  .hero { position: relative; padding: 150px 0 40px; text-align: center; overflow: hidden; }
-  .hero::before {
-    content: ""; position: absolute; inset: -20% -10% auto; height: 900px; pointer-events: none;
-    background: radial-gradient(600px 380px at 50% 30%, rgba(213,255,95,.16), transparent 70%),
-                radial-gradient(500px 300px at 80% 60%, rgba(57,153,71,.14), transparent 70%);
-  }
-  .pulse { position: absolute; left: 0; right: 0; top: 150px; height: 104px; pointer-events: none; opacity: .5; z-index: 0;
-           -webkit-mask: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent); mask: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent); }
-  .pulse path { fill: none; stroke: var(--lime); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round;
-                stroke-dasharray: 2400; stroke-dashoffset: 2400; animation: draw 4.5s cubic-bezier(.6,0,.2,1) .3s infinite; filter: drop-shadow(0 0 8px rgba(213,255,95,.8)); }
-  @keyframes draw { 0% { stroke-dashoffset: 2400; opacity: 1 } 70% { stroke-dashoffset: 0; opacity: 1 } 100% { stroke-dashoffset: 0; opacity: 0 } }
-  .hero-icon { position: relative; z-index: 1; width: 104px; height: 104px; margin: 0 auto 26px; filter: drop-shadow(0 18px 40px rgba(213,255,95,.28)); animation: float 6s ease-in-out infinite; }
-  @keyframes float { 50% { transform: translateY(-8px) } }
-  h1 { font-size: clamp(44px, 7.4vw, 92px); line-height: 1.0; letter-spacing: -.045em; font-weight: 700; }
-  h1 .glow { background: linear-gradient(100deg, var(--lime), #e9ffb0 40%, #8fe06a); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .lede { max-width: 640px; margin: 22px auto 0; font-size: clamp(17px, 2vw, 21px); color: var(--dim); letter-spacing: -.01em; }
-  .cta { display: flex; justify-content: center; gap: 12px; margin-top: 34px; flex-wrap: wrap; }
-  .cta .btn { height: 48px; padding: 0 24px; font-size: 15.5px; }
-  .install {
-    display: inline-flex; align-items: center; gap: 12px; margin-top: 18px; max-width: 100%;
-    padding: 10px 10px 10px 18px; border-radius: 14px; background: var(--card); border: 1px solid var(--line);
-    font-family: var(--mono); font-size: 13px; color: var(--dim);
-  }
-  .install code { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .install code b { color: var(--lime); font-weight: 500; }
-  .copy { flex: none; border: 0; cursor: pointer; font: 600 12px var(--sans); color: #10120d; background: var(--lime); border-radius: 9px; padding: 7px 12px; transition: transform .15s; }
-  .copy:hover { transform: scale(1.05); }
-  .req { margin-top: 12px; font-size: 13px; color: var(--faint); }
-
-  /* The product shot: a menu bar with the panel hanging from it */
-  .stage { position: relative; margin: 70px auto 0; width: min(980px, 100%); }
-  .menubar {
-    height: 34px; border-radius: 12px 12px 0 0; display: flex; align-items: center; justify-content: flex-end; gap: 18px; padding: 0 16px;
-    background: linear-gradient(#2a2c27, #1f211d); border: 1px solid var(--line); border-bottom: 0;
-    font: 500 13px var(--sans); color: rgba(255,255,255,.85);
-  }
-  .menubar .apple { margin-right: auto; display: flex; gap: 18px; color: rgba(255,255,255,.7); }
-  .menubar img { height: 22px; border-radius: 4px; }
-  .desk {
-    position: relative; height: 712px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 22px 22px; overflow: hidden;
-    background: radial-gradient(900px 500px at 70% 0%, rgba(213,255,95,.10), transparent 60%), linear-gradient(160deg, #191b16, #0c0d0b);
-  }
-  .desk .panel {
-    position: absolute; right: 34px; top: 10px; width: 392px; border-radius: 16px; overflow: hidden;
-    box-shadow: 0 40px 120px -20px rgba(0,0,0,.8), 0 0 0 1px rgba(255,255,255,.08), 0 0 80px -20px rgba(213,255,95,.35);
-    transform-origin: top right; animation: drop 1s cubic-bezier(.2,.9,.2,1) .4s both;
-  }
-  @keyframes drop { from { opacity: 0; transform: translateY(-14px) scale(.96) } }
-  .desk .panel img { width: 100%; }
-  .desk .copyblock { position: absolute; left: 48px; top: 60px; max-width: 380px; text-align: left; }
-  .desk .copyblock h3 { font-size: 30px; letter-spacing: -.03em; line-height: 1.1; }
-  .desk .copyblock p { color: var(--dim); margin-top: 12px; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
-  .chip { font: 500 12.5px var(--sans); padding: 6px 11px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--dim); }
-  .chip i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; background: var(--lime); vertical-align: 1px; }
-
-  /* Numbers */
-  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin: 110px auto 0; border-radius: var(--radius); overflow: hidden; background: var(--line); border: 1px solid var(--line); }
-  .numbers div { background: var(--bg2); padding: 30px 26px; }
-  .numbers b { display: block; font-size: clamp(30px, 4vw, 46px); font-weight: 650; letter-spacing: -.04em; }
-  .numbers b em { font-style: normal; color: var(--lime); }
-  .numbers span { color: var(--dim); font-size: 14.5px; }
-
-  /* Story: sticky panel, chapters scrolling past */
-  section { padding: 130px 0 0; }
-  .head { max-width: 720px; }
-  .head h2 { font-size: clamp(34px, 5vw, 60px); letter-spacing: -.04em; line-height: 1.04; margin-top: 14px; font-weight: 700; }
-  .head p { color: var(--dim); font-size: 18px; margin-top: 16px; }
-  .story { display: grid; grid-template-columns: 1fr 440px; gap: 80px; margin-top: 70px; }
-  .chapters .ch { min-height: 78vh; display: flex; flex-direction: column; justify-content: center; opacity: .28; transition: opacity .5s; }
-  .chapters .ch.on { opacity: 1; }
-  .ch .num { font-family: var(--mono); font-size: 12px; color: var(--lime); letter-spacing: .14em; }
-  .ch h3 { font-size: clamp(28px, 3.4vw, 42px); letter-spacing: -.035em; line-height: 1.08; margin-top: 12px; font-weight: 650; }
-  .ch p { color: var(--dim); font-size: 17.5px; margin-top: 16px; max-width: 520px; }
-  .ch ul { list-style: none; margin-top: 20px; display: grid; gap: 10px; }
-  .ch li { color: var(--dim); font-size: 15.5px; padding-left: 22px; position: relative; }
-  .ch li::before { content: ""; position: absolute; left: 0; top: 9px; width: 10px; height: 2px; background: var(--lime); border-radius: 2px; }
-  .ch .shot { display: none; }
-  .sticky { position: sticky; top: 60px; height: calc(100vh - 60px); display: flex; align-items: center; justify-content: center; }
-  .device-live { position: relative; }
-  .device-live .vp { box-shadow: 0 50px 120px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.08), 0 0 100px -30px rgba(213,255,95,.4); }
-  .device { position: relative; width: 100%; aspect-ratio: 392 / 668; border-radius: 20px; overflow: hidden;
-            box-shadow: 0 50px 120px -30px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.08), 0 0 100px -30px rgba(213,255,95,.4); }
-  .device img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transform: scale(1.02); transition: opacity .6s, transform .8s cubic-bezier(.2,.8,.2,1); }
-  .device img.on { opacity: 1; transform: none; }
-  .progress { position: absolute; left: -26px; top: 50%; transform: translateY(-50%); display: grid; gap: 8px; }
-  .progress i { width: 4px; height: 18px; border-radius: 4px; background: rgba(255,255,255,.12); transition: background .3s, height .3s; }
-  .progress i.on { background: var(--lime); height: 30px; }
-
-  /* Agents */
-  .agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 46px; }
-  .agent { padding: 18px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); transition: transform .25s, border-color .25s, background .25s; }
-  .agent:hover { transform: translateY(-3px); border-color: rgba(213,255,95,.35); background: rgba(213,255,95,.05); }
-  .agent b { display: block; font-weight: 600; }
-  .agent span { font-size: 13px; color: var(--faint); }
-
-  /* Cards */
-  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 46px; }
-  .card { padding: 28px; border-radius: var(--radius); background: var(--card); border: 1px solid var(--line); }
-  .card .ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; background: rgba(213,255,95,.1); color: var(--lime); font-size: 18px; }
-  .card h4 { font-size: 19px; margin-top: 18px; letter-spacing: -.02em; }
-  .card p { color: var(--dim); margin-top: 8px; font-size: 15px; }
-  pre.code { margin-top: 18px; padding: 16px 18px; border-radius: 14px; background: #070806; border: 1px solid var(--line); font: 13px/1.7 var(--mono); color: var(--dim); overflow-x: auto; }
-  pre.code b { color: var(--lime); font-weight: 400; }
-
-  /* Final */
-  .final { text-align: center; padding: 160px 0 120px; position: relative; }
-  .final::before { content: ""; position: absolute; inset: 0; background: radial-gradient(500px 260px at 50% 55%, rgba(213,255,95,.13), transparent 70%); pointer-events: none; }
-  .final img { width: 88px; margin: 0 auto 28px; }
-  footer { border-top: 1px solid var(--line); padding: 30px 0 46px; color: var(--faint); font-size: 13.5px; }
-  footer .wrap { display: flex; gap: 20px; justify-content: space-between; flex-wrap: wrap; }
-  footer a:hover { color: var(--text); }
-
-  /* Reveal */
-  .rv { opacity: 0; transform: translateY(24px); transition: opacity .8s, transform .9s cubic-bezier(.2,.8,.2,1); }
-  .rv.in { opacity: 1; transform: none; }
-
-  @media (max-width: 900px) {
-    nav .links { display: none; }
-    .desk { height: auto; padding: 40px 20px 30px; }
-    .desk .copyblock { position: static; max-width: none; margin-bottom: 28px; }
-    .desk .panel { position: relative; right: auto; top: auto; margin: 0 auto; width: min(392px, 100%); }
-    .numbers { grid-template-columns: repeat(2, 1fr); }
-    .story { grid-template-columns: 1fr; gap: 0; }
-    .sticky { display: none; }
-    .chapters .ch { min-height: 0; opacity: 1; padding: 40px 0; }
-    .ch .shot { display: block; width: min(392px, 100%); margin-top: 26px; border-radius: 16px; box-shadow: 0 0 0 1px var(--line); }
-    .grid3 { grid-template-columns: 1fr; }
-    .menubar .apple span:nth-child(n+3) { display: none; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
-    .rv { opacity: 1; transform: none; }
-    .pulse path { stroke-dashoffset: 0; }
-  }
-
-  /* Hero heartbeat */
-  canvas.pulse { position: absolute; left: 0; top: 82px; width: 100%; height: 240px; pointer-events: none; z-index: 0; }
-  .icon-float { position: relative; z-index: 1; width: 104px; margin: 0 auto 26px; animation: float 6s ease-in-out infinite; }
-  .hero-icon { width: 104px; height: 104px; margin: 0; animation: none; filter: drop-shadow(0 18px 40px rgba(213,255,95,.22)); }
-  .hero-icon.beat { animation: beat .9s cubic-bezier(.2,.9,.3,1); }
-  @keyframes beat { 0% { transform: scale(1); } 14% { transform: scale(1.045); filter: drop-shadow(0 0 46px rgba(213,255,95,.6)); } 100% { transform: scale(1); } }
-
-  /* Trust */
-  .trust { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 22px auto 0; max-width: 820px; }
-  .badge { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px 7px 9px; border-radius: 99px; background: rgba(255,255,255,.035); border: 1px solid var(--line); font-size: 12.5px; color: var(--dim); }
-  .badge svg { width: 15px; height: 15px; color: var(--lime); flex: none; }
-  .badge b { color: var(--text); font-weight: 500; }
-
-  /* A Mac screen with a working menu bar */
-  .mac { position: relative; margin: 72px auto 0; width: min(1080px, 100%); border-radius: 18px; overflow: hidden; border: 1px solid rgba(255,255,255,.1);
-         box-shadow: 0 60px 140px -40px rgba(0,0,0,.95), 0 0 0 6px rgba(255,255,255,.02); text-align: left; }
-  .mac .wall { position: absolute; inset: 0; background:
-      radial-gradient(700px 420px at 78% 8%, rgba(213,255,95,.16), transparent 62%),
-      radial-gradient(600px 480px at 12% 90%, rgba(57,153,71,.22), transparent 65%),
-      radial-gradient(900px 600px at 50% 120%, rgba(30,60,40,.6), transparent 70%),
-      linear-gradient(165deg, #161a13, #0b0d0a 60%, #0f140e); }
-  .mb { position: relative; z-index: 3; height: 32px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px;
-        background: rgba(18,20,16,.55); backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
-        font: 500 13px var(--sans); color: rgba(255,255,255,.9); border-bottom: 1px solid rgba(255,255,255,.05); }
-  .mb-l, .mb-r { display: flex; align-items: center; gap: 18px; }
-  .mb-l span { color: rgba(255,255,255,.82); font-weight: 400; }
-  .mb-l b { font-weight: 700; }
-  .mb-r { gap: 15px; }
-  .mb-r svg { width: 19px; height: 19px; color: rgba(255,255,255,.92); }
-  .mb-r svg.bat { width: 25px; }
-  .mb .clock { white-space: nowrap; font: 500 13px var(--sans); letter-spacing: -.01em; color: rgba(255,255,255,.92); }
-  .mb .vp-menubar { position: relative; }
-  .mb .vp-menubar::after { content: ""; position: absolute; inset: -3px -4px; border-radius: 6px; }
-  .screen { position: relative; z-index: 2; height: 746px; }
-  .panel-holder { position: absolute; top: 11px; width: 392px; transform-origin: top center; transition: opacity .28s, transform .42s cubic-bezier(.2,.9,.25,1); z-index: 4; }
-  .panel-holder .vp { box-shadow: 0 30px 90px -20px rgba(0,0,0,.85), 0 0 0 1px rgba(255,255,255,.1), 0 0 70px -24px rgba(213,255,95,.35); }
-  /* The popover's arrow, pointing at the menu bar item. */
-  .panel-holder::before { content: ""; position: absolute; top: -7px; left: var(--arrow, 50%); width: 16px; height: 16px; margin-left: -8px; transform: rotate(45deg); border-radius: 3px 0 0 0;
-    background: #1c1e19; box-shadow: -1px -1px 0 rgba(255,255,255,.12); z-index: 5; }
-  .panel-holder.closed { opacity: 0; transform: translateY(-10px) scale(.97); pointer-events: none; }
-  .mac .copyblock { position: absolute; left: 56px; top: 92px; max-width: 400px; }
-  .mac .copyblock h3 { font-size: 32px; letter-spacing: -.035em; line-height: 1.08; font-weight: 650; }
-  .mac .copyblock p { color: var(--dim); margin-top: 12px; font-size: 16px; }
-  .hint { display: inline-flex; align-items: center; gap: 8px; margin-top: 26px; padding: 9px 14px; border-radius: 12px; background: rgba(213,255,95,.08); border: 1px solid rgba(213,255,95,.22); color: var(--lime); font-size: 13.5px; }
-  .hint i { font-style: normal; animation: nudge 1.6s ease-in-out infinite; }
-  @keyframes nudge { 50% { transform: translate(3px,-3px); } }
-
-  /* Scaling a 392 x 668 panel into whatever room there is */
-  .fit { position: relative; overflow: clip; overflow-clip-margin: 40px; }
-  .fit > .vp { position: absolute; left: 0; top: 0; transform-origin: top left; }
-
-  /* Agent at work */
-  .code { display: grid; grid-template-columns: 1fr 392px; gap: 48px; align-items: center; margin-top: 56px; }
-
-  /* Agents with logos */
-  .agent { display: flex; align-items: center; gap: 13px; }
-  .agent .logo { width: 38px; height: 38px; border-radius: 11px; flex: none; display: grid; place-items: center; background: rgba(255,255,255,.06); border: 1px solid var(--line); }
-  .agent .logo i { width: 19px; height: 19px; background: #f3f5ee; -webkit-mask: var(--m) center / contain no-repeat; mask: var(--m) center / contain no-repeat; }
-  .agent .logo em { font: 700 14px var(--mono); font-style: normal; color: #f3f5ee; }
-  .agent:hover .logo i { background: var(--lime); }
-  .agent:hover .logo em { color: var(--lime); }
-
-  @media (max-width: 900px) {
-    canvas.pulse { top: 60px; }
-    .mb-l span:nth-child(n+4) { display: none; }
-    .mb-r .sys { display: none; }
-    .screen { height: auto; padding: 18px 12px 24px; }
-    .mac .copyblock { position: static; max-width: none; padding: 6px 6px 22px; }
-    .mac .copyblock h3 { font-size: 24px; }
-    .hint { display: none; }
-    .panel-holder { position: relative; top: 0; margin: 0 auto; left: auto !important; width: 100%; }
-    .code { grid-template-columns: 1fr; gap: 28px; }
-    .numbers { grid-template-columns: repeat(2, 1fr) !important; }
-    .term pre { height: 300px; font-size: 11.5px; }
-    .trust { gap: 6px; }
-    .badge { font-size: 11.5px; }
-  }
-
-  /* ---------- Polish ---------- */
-  /* Fine film grain over everything, for depth. */
-  body::after { content: ""; position: fixed; inset: -50%; z-index: 100; pointer-events: none; opacity: .035;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-    animation: grain 1.2s steps(6) infinite; }
-  @keyframes grain { 0%{transform:translate(0,0)} 20%{transform:translate(-3%,2%)} 40%{transform:translate(2%,-3%)} 60%{transform:translate(-2%,-1%)} 80%{transform:translate(3%,3%)} 100%{transform:translate(0,0)} }
-  /* Scroll progress under the nav. */
-  .progressbar { position: absolute; left: 0; right: 0; bottom: -1px; height: 1.5px; transform-origin: left; transform: scaleX(0);
-    background: linear-gradient(90deg, transparent, var(--lime) 30%, var(--lime)); box-shadow: 0 0 10px rgba(213,255,95,.6); }
-  /* The headline gradient drifts slowly. */
-  h1 .glow { background-size: 220% 100%; animation: shimmer 9s ease-in-out infinite; }
-  @keyframes shimmer { 50% { background-position: 100% 0; } }
-  /* Words rising in. */
-  .words .w { display: inline-block; opacity: 0; transform: translateY(.4em); filter: blur(6px); transition: opacity .7s, transform .9s cubic-bezier(.2,.8,.2,1), filter .8s; }
-  .words.said .w { opacity: 1; transform: none; filter: none; }
-  h1 .glow .w { background: inherit; -webkit-background-clip: text; background-clip: text; }
-  /* Cursor spotlight. */
-  .spot { position: relative; isolation: isolate; }
-  .spot::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1; opacity: 0; transition: opacity .3s;
-    background: radial-gradient(260px circle at var(--x) var(--y), rgba(213,255,95,.09), transparent 65%); }
-  .spot:hover::before { opacity: 1; }
-  .spot::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; padding: 1px; opacity: 0; transition: opacity .3s;
-    background: radial-gradient(180px circle at var(--x) var(--y), rgba(213,255,95,.55), transparent 70%);
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
-  .spot:hover::after { opacity: 1; }
-  .mac { transition: transform .5s cubic-bezier(.2,.8,.2,1); transform-style: preserve-3d; will-change: transform; }
-  /* Live readout under the buttons. */
-  .readout { display: inline-block; margin-top: 16px; max-width: 92vw; line-height: 1.6; font-size: 12.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
-  .readout b { color: var(--dim); font-weight: 500; }
-  .readout i { display: inline-block; vertical-align: 1px; margin-right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 0 rgba(213,255,95,.6); animation: live 1.8s ease-out infinite; }
-  @keyframes live { 0% { box-shadow: 0 0 0 0 rgba(213,255,95,.55); } 100% { box-shadow: 0 0 0 9px rgba(213,255,95,0); } }
-  /* Buttons: a light sweep on hover. */
-  .btn { position: relative; overflow: hidden; }
-  .btn-lime::after { content: ""; position: absolute; inset: 0; background: linear-gradient(110deg, transparent 30%, rgba(255,255,255,.55) 50%, transparent 70%); transform: translateX(-120%); }
-  .btn-lime:hover::after { transform: translateX(120%); transition: transform .8s ease; }
-  /* Footer signature. */
-  .sign { position: relative; height: 180px; overflow: hidden; margin-top: -40px; }
-  .sign svg { position: absolute; left: 0; width: 100%; top: 40px; height: 90px; }
-  .sign path { fill: none; stroke: var(--lime); stroke-width: 1.6; stroke-dasharray: 2600; stroke-dashoffset: 2600; opacity: .55; filter: drop-shadow(0 0 6px rgba(213,255,95,.7)); }
-  .sign.in path { animation: sign 3.2s cubic-bezier(.6,0,.2,1) forwards; }
-  @keyframes sign { to { stroke-dashoffset: 0; } }
-  .sign b { position: absolute; left: 50%; bottom: -46px; transform: translateX(-50%); font-size: clamp(90px, 18vw, 240px); font-weight: 800; letter-spacing: -.06em; line-height: 1;
-    background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,0) 80%); -webkit-background-clip: text; background-clip: text; color: transparent; white-space: nowrap; pointer-events: none; }
-  @media (prefers-reduced-motion: reduce) { .words .w { opacity: 1; transform: none; filter: none; } body::after { animation: none; } }
-
-  /* Calm row under the install box */
-  .install { max-width: min(620px, 100%); padding: 8px 8px 8px 16px; font-size: 12.5px; }
-  .req { margin-top: 10px; }
-  .trust-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px; margin: 18px auto 0; max-width: 720px; font-size: 13px; color: var(--faint); }
-  .trust-line span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
-  .trust-line i { width: 13px; height: 13px; border-radius: 50%; background: rgba(213,255,95,.14); position: relative; flex: none; }
-  .trust-line i::after { content: ""; position: absolute; left: 4.4px; top: 2.6px; width: 3px; height: 6px; border: solid var(--lime); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-</style>
+<meta property="og:description" content="CPU, GPU, memory, heat and every AI chat you run, in the menu bar. When the Mac gets slow, Vitals tells you why. Free and open source.">
+<meta property="og:image" content="https://strakovic.github.io/vitals/art/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Vitals, a black panel with CPU, GPU and memory and a list of apps and AI chats">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#111110">
+<link rel="icon" href="assets/icon-64.png">
+<link rel="preload" href="fonts/serif-black.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="live.css?v=1.3">
+<link rel="stylesheet" href="page.css?v=1.3">
+<noscript><style>.mac, .stay { display: none; } .walk { display: block; } .shot { display: block; width: 100%; max-width: 392px; height: auto; margin-top: 26px; background-size: 100% auto; background-repeat: no-repeat; }</style></noscript>
 </head>
 <body>
+<a class="skip" href="#tour">Skip to the tour</a>
 
-<nav id="nav">
+<nav id="nav" aria-label="Main">
   <div class="wrap">
-    <a class="brand" href="#"><img src="assets/icon.png" alt="">Vitals</a>
+    <a class="brand" href="#">Vitals</a>
     <div class="links">
+      <a href="#slow">Slow Mac</a>
       <a href="#tour">Tour</a>
       <a href="#agents">AI agents</a>
-      <a href="#battery">Battery</a>
-      <a href="#open">Open source</a>
+      <a href="#facts">Facts</a>
+      <a href="https://github.com/strakovic/vitals">GitHub</a>
     </div>
-    <a class="btn btn-ghost" href="https://github.com/strakovic/vitals">GitHub</a>
+    <a class="btn full" href="https://github.com/strakovic/vitals/releases/latest/download/Vitals.dmg">Download</a>
   </div>
-  <div class="progressbar"></div>
 </nav>
 
-<header class="hero">
-  <canvas class="pulse" id="pulse" aria-hidden="true"></canvas>
-  <div class="wrap" style="position:relative">
-    <div class="icon-float"><img class="hero-icon" src="assets/icon.png" alt="Vitals app icon"></div>
-    <h1>Your Mac's<br><span class="glow">vital signs.</span></h1>
-    <p class="lede">CPU, GPU, memory, heat, battery and every AI agent you run, live in your menu bar. Native, tiny and private. Free and open source.</p>
-    <div class="cta">
-      <a class="btn btn-lime" href="https://github.com/strakovic/vitals/releases/latest/download/Vitals.dmg">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.45-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.82-.81-3-.79-1.54.02-2.96.9-3.76 2.27-1.6 2.78-.41 6.89 1.15 9.14.76 1.1 1.67 2.34 2.86 2.3 1.15-.05 1.58-.74 2.97-.74 1.38 0 1.77.74 2.98.72 1.23-.02 2.01-1.12 2.76-2.23.87-1.28 1.23-2.52 1.25-2.58-.03-.01-2.4-.92-2.42-3.66zM14.1 5.86c.63-.77 1.06-1.83.94-2.9-.91.04-2.02.61-2.67 1.37-.58.67-1.1 1.76-.96 2.8 1.02.08 2.06-.52 2.69-1.27z"/></svg>
-        Download for Mac
-      </a>
-      <a class="btn btn-ghost" href="#tour">Take the tour</a>
-    </div>
-    <div><span class="readout" data-readout></span></div>
-    <div class="install" title="Paste into Terminal">
-      <code><b>curl</b> -fsSL https://raw.githubusercontent.com/strakovic/vitals/main/install.sh | <b>bash</b></code>
-      <button class="copy" data-copy="curl -fsSL https://raw.githubusercontent.com/strakovic/vitals/main/install.sh | bash">Copy</button>
-    </div>
-    <p class="req">Apple silicon · macOS 14 or later · 1.7 MB</p>
-    <p class="trust-line">
-      <span><i></i>Notarized by Apple</span><span><i></i>Signed by diferent LLC</span><span><i></i>Open source</span><span><i></i>No network access</span><span><i></i>No admin password</span><span><i></i>No tracking</span>
-    </p>
-
-    <div class="mac rv">
-      <div class="wall"></div>
-      <div class="mb">
-        <div class="mb-l"><span style="font-size:15px;color:#fff">&#63743;</span><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span></div>
-        <div class="mb-r">
-          <div class="vp-menubar open" data-menubar title="Click to open and close Vitals"></div>
-          <svg class="sys" viewBox="0 0 24 24" fill="currentColor"><path d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M14.6 8.6a5 5 0 010 6.8M17 6.4a8.2 8.2 0 010 11.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-          <svg class="sys" viewBox="0 0 24 24" fill="currentColor"><path d="M12 18.6l-2.3-2.3a3.3 3.3 0 014.6 0z"/><path d="M6.9 13.5a7.3 7.3 0 0110.2 0M4.2 10.8a11.2 11.2 0 0115.6 0M1.6 8.1a15 15 0 0120.8 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-          <svg class="sys bat" viewBox="0 0 30 24" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="6.5" width="23" height="11" rx="3.3" opacity=".55"/><rect x="3.4" y="8.4" width="15.4" height="7.2" rx="1.7" fill="currentColor" stroke="none"/><path d="M26.5 10.3v3.4" stroke-linecap="round" stroke-width="1.8" opacity=".55"/></svg>
-          <svg class="sys" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
-          <svg class="sys" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4.5" width="18" height="6.5" rx="3.25"/><rect x="3" y="13" width="18" height="6.5" rx="3.25"/><circle cx="7.4" cy="7.75" r="1.9" fill="currentColor" stroke="none"/><circle cx="16.6" cy="16.25" r="1.9" fill="currentColor" stroke="none"/></svg>
-          <span data-clock class="clock">Wed 9:41</span>
-        </div>
+<header class="hero wrap">
+  <h1><span>Your Mac's</span><span>vital signs.</span></h1>
+  <canvas id="pulse" aria-hidden="true"></canvas>
+  <div class="intro">
+    <p class="lede">CPU, GPU, memory, heat and every AI chat you run, in your menu bar. When your Mac gets slow, Vitals tells you why.</p>
+    <div class="get">
+      <div class="row">
+        <a class="btn full" href="https://github.com/strakovic/vitals/releases/latest/download/Vitals.dmg">Download for Mac</a>
+        <a class="btn thin" href="#tour">See the tour</a>
       </div>
-      <div class="screen" data-screen>
-        <div class="copyblock">
-          <p class="caps">Try it, it's live</p>
-          <h3>Everything that's happening on your Mac, one click away.</h3>
-          <p>This is the real panel, running on a simulated Mac. Hover the chart, quit an app, switch to AI, open Boost or Battery.</p>
-          <div class="hint"><i>↗</i> Click Vitals in the menu bar to open and close it</div>
-        </div>
-        <div class="panel-holder" data-holder><div class="fit" data-fit><div data-live="hero"></div></div></div>
+      <div class="curl">
+        <code tabindex="0" aria-label="Install command for Terminal">curl -fsSL https://raw.githubusercontent.com/strakovic/vitals/main/install.sh | bash</code>
+        <button type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/strakovic/vitals/main/install.sh | bash">Copy</button>
       </div>
-    </div>
-
-
-    <div class="numbers rv" style="grid-template-columns:repeat(5,1fr)">
-      <div><b>1.8<em>MB</em></b><span>download, 3.9 MB installed</span></div>
-      <div><b>~1<em>%</em></b><span>of one core at idle</span></div>
-      <div><b>&lt;2<em>ms</em></b><span>to scan every process</span></div>
-      <div><b>0</b><span>network requests, ever</span></div>
-      <div><b>0</b><span>admin passwords needed</span></div>
+      <p class="small">Free and open source. 1.9 MB, for Apple silicon with macOS 14 or later. Signed by diferent LLC and notarized by Apple.</p>
     </div>
   </div>
 </header>
 
-<section id="tour">
-  <div class="wrap">
-    <div class="head rv">
-      <p class="caps">The tour</p>
-      <h2>Built for people who keep a lot running.</h2>
-      <p>Coding agents, simulators, design tools, forty browser tabs. Vitals shows what each one costs and lets you do something about it.</p>
+<div class="wrap">
+  <div class="mac day" id="mac">
+    <div class="mb">
+      <div class="mb-l"><svg class="apple" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.45-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.82-.81-3-.79-1.54.02-2.96.9-3.76 2.27-1.6 2.78-.41 6.89 1.15 9.14.76 1.1 1.67 2.34 2.86 2.3 1.15-.05 1.58-.74 2.97-.74 1.38 0 1.77.74 2.98.72 1.23-.02 2.01-1.12 2.76-2.23.87-1.28 1.23-2.52 1.25-2.58-.03-.01-2.4-.92-2.42-3.66zM14.1 5.86c.63-.77 1.06-1.83.94-2.9-.91.04-2.02.61-2.67 1.37-.58.67-1.1 1.76-.96 2.8 1.02.08 2.06-.52 2.69-1.27z"/></svg><b>Finder</b><span>File</span><span>Edit</span><span>View</span><span>Go</span><span>Window</span><span>Help</span></div>
+      <div class="mb-r">
+        <div class="v-bar open" id="item" role="button" tabindex="0" aria-expanded="true" aria-controls="hang" aria-label="Vitals in the menu bar, opens and closes the panel"></div>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z"/><path d="M14.6 8.6a5 5 0 010 6.8M17 6.4a8.2 8.2 0 010 11.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 18.6l-2.3-2.3a3.3 3.3 0 014.6 0z"/><path d="M6.9 13.5a7.3 7.3 0 0110.2 0M4.2 10.8a11.2 11.2 0 0115.6 0M1.6 8.1a15 15 0 0120.8 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        <svg class="bat" viewBox="0 0 30 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.5" y="6.5" width="23" height="11" rx="3.3" opacity=".55"/><rect x="3.4" y="8.4" width="15.4" height="7.2" rx="1.7" fill="currentColor" stroke="none"/><path d="M26.5 10.3v3.4" stroke-linecap="round" stroke-width="1.8" opacity=".55"/></svg>
+        <span class="clock" data-clock>Thu 9:41 AM</span>
+      </div>
     </div>
-    <div class="story">
+    <div class="hang" id="hang"><div class="fit" data-fit><div id="hero"></div></div></div>
+    <div class="try">
+      <h2>One click, and you know.</h2>
+      <p>This is the panel at its real size, with sample numbers. Move over the chart, pause a chat, quit an app or open Boost. Click Vitals in the menu bar to close it.</p>
+    </div>
+  </div>
+</div>
+
+<section class="slow" id="slow">
+  <div class="wrap">
+    <h2 class="rise">When your Mac gets slow,<br>it says why.</h2>
+    <p class="lede rise">A small window names the cause: the chat, the app, full memory or heat. One button helps: it pauses the work, stops it, quits the app or shows you where to look. It does nothing before you press, and it comes at most every ten minutes.</p>
+    <div class="mac night rise" id="night">
+      <div class="mb">
+        <div class="mb-l"><svg class="apple" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.3 1.88-3.4 1.96-3.45-1.07-1.56-2.73-1.78-3.32-1.8-1.41-.14-2.76.83-3.48.83-.72 0-1.82-.81-3-.79-1.54.02-2.96.9-3.76 2.27-1.6 2.78-.41 6.89 1.15 9.14.76 1.1 1.67 2.34 2.86 2.3 1.15-.05 1.58-.74 2.97-.74 1.38 0 1.77.74 2.98.72 1.23-.02 2.01-1.12 2.76-2.23.87-1.28 1.23-2.52 1.25-2.58-.03-.01-2.4-.92-2.42-3.66zM14.1 5.86c.63-.77 1.06-1.83.94-2.9-.91.04-2.02.61-2.67 1.37-.58.67-1.1 1.76-.96 2.8 1.02.08 2.06-.52 2.69-1.27z"/></svg><b>Terminal</b><span>Shell</span><span>Edit</span><span>View</span><span>Window</span><span>Help</span></div>
+        <div class="mb-r"><div class="v-bar" id="night-item"></div><span class="clock" data-clock>Thu 9:41 AM</span></div>
+      </div>
+      <div class="term" aria-hidden="true"><header><i></i><i></i><i></i><span>checkout</span></header><pre id="typed"></pre></div>
+      <div class="card away" id="card"><div class="fit" data-fit><div class="v" id="small"><div class="v-title"><b>Vitals</b><i></i><button type="button" class="v-word" id="open-vitals">Open Vitals</button></div><div class="v-help"></div></div></div></div>
+      <svg class="point" id="point" viewBox="0 0 20 28" aria-hidden="true"><path d="M2 1.5v20l4.8-4.4 3 7.2 3.6-1.5-3-7h6.4z" fill="#111110" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+    </div>
+  </div>
+</section>
+
+<section class="tour" id="tour">
+  <div class="wrap">
+    <h2 class="rise">See what your Mac is doing.</h2>
+    <div class="walk" id="walk">
       <div class="chapters">
-        <article class="ch" data-state="main">
-          <span class="num">01 · LIVE</span>
-          <h3>One chart. Three numbers. Every core.</h3>
-          <p>CPU, GPU and memory share one live chart, so you see them move together. Hover anywhere on it and the big numbers rewind to that moment.</p>
-          <img class="shot" src="assets/panel.png" alt="">
+        <article class="ch" data-state="main" data-part="top">
+          <h3>Three numbers, one chart.</h3>
+          <p>CPU, GPU and memory share one live chart, so you see them move together. Move over it, and the big numbers go back to that moment.</p>
+          <div class="shot" style="background-image:url(assets/panel.webp);aspect-ratio:784/500" role="img" aria-label="CPU 34%, GPU 27%, Memory 68% and a chart of the last three minutes"></div>
         </article>
-        <article class="ch" data-state="apps">
-          <span class="num">02 · APPS</span>
-          <h3>Who's using your Mac, heaviest first.</h3>
-          <p>One list ordered by real load: CPU, memory and GPU together. Values turn orange, then red, as they get heavy.</p>
-          <ul><li>Quit anything from its row, with a force quit if it hangs</li><li>The list holds still under your pointer, so nothing jumps</li><li>Helpers are counted toward the app that owns them</li></ul>
-        </article>
-        <article class="ch" id="agents-ch" data-state="ai">
-          <span class="num">03 · AI AGENTS</span>
-          <h3>See exactly what your agents are doing.</h3>
-          <p>Every Claude Code session with the commands it is running right now. Codex, Gemini CLI, Aider and other agents show up the moment they start. Stop a task or a whole session from its card.</p>
-          <img class="shot" src="assets/ai.png" alt="">
+        <article class="ch" data-state="main" data-part="list">
+          <h3>Every AI chat by its name.</h3>
+          <p>Claude Code, Codex and nine more coding agents are in the list with your apps. Under each one you see its chats, by their name or by the folder they work in, and how much their work uses. Pause a chat for up to five minutes, or end it.</p>
+          <div class="shot" style="background-image:url(assets/panel.webp);aspect-ratio:784/624;background-position:0 71%" role="img" aria-label="The list of apps: Claude Code with two chats, Xcode, Figma, Safari and Codex"></div>
         </article>
         <article class="ch" data-state="boost">
-          <span class="num">04 · BOOST</span>
-          <h3>Free memory in one click.</h3>
-          <p>Where your memory went, as one bar. Tick the apps you don't need, press Boost, and see what you got back. Idle iOS Simulators shut themselves down once your agents go quiet.</p>
-          <img class="shot" src="assets/boost.png" alt="">
+          <h3>Finds what you don't use.</h3>
+          <p>Vitals knows when you last used each app. The ones you don't need are ticked already. Press Free, and see how much memory came back. It is a normal Quit, so every app can save first.</p>
+          <img class="shot" src="assets/boost.webp" width="784" height="1336" loading="lazy" alt="Boost: apps in the background with their memory and when you last used them">
+        </article>
+        <article class="ch" data-state="heat">
+          <h3>Heat costs speed. See how much.</h3>
+          <p>A hot Mac makes itself slower to cool down. Vitals tells you about how much speed is gone right now, and how bad the worst minute was. It is an estimate, and not every chip lets apps read it.</p>
+          <img class="shot" src="assets/heat.webp" width="784" height="1230" style="aspect-ratio:784/1230" loading="lazy" alt="Temperature: heat takes about 30% of the speed">
+        </article>
+        <article class="ch" data-state="main" data-part="awake" data-awake="working">
+          <h3>Awake while AI works.</h3>
+          <p>Your Mac stays on while a chat is working, and sleeps when it is done. If you want, also with the lid closed. A closed Mac still goes to sleep when it gets too hot, and on battery at 20%.</p>
+          <div class="shot" style="background-image:url(assets/panel.webp);aspect-ratio:784/210;background-position:0 100%" role="img" aria-label="Keep awake: Off, While AI works, Always"></div>
         </article>
         <article class="ch" id="battery" data-state="battery">
-          <span class="num">05 · BATTERY CARE</span>
-          <h3>A battery that lasts years longer.</h3>
-          <p>Batteries wear fastest when they sit full and hot. Vitals keeps yours below full and tells you when heat is the problem, and which app causes it.</p>
-          <ul><li>Charge limit at 80, 85, 90 or 95%, or off</li><li>Charge to 100% once, for a long day away from power</li><li>Health, cycles and a notification when it runs hot</li></ul>
-          <img class="shot" src="assets/battery.png" alt="">
+          <h3>Stop charging at 80%.</h3>
+          <p>A battery wears faster when it is full and hot. Choose a limit and macOS keeps it, if your macOS has a charge limit. Charge to 100% once before a trip, and hear about it when the battery gets hot.</p>
+          <img class="shot" src="assets/battery.webp" width="784" height="1030" style="aspect-ratio:784/1030" loading="lazy" alt="Battery: charge limit, health and charge cycles">
         </article>
-        <article class="ch" data-state="history">
-          <span class="num">06 · HISTORY</span>
-          <h3>From the last 15 minutes to the last month.</h3>
-          <p>Click any number for its history, with who was responsible at each point. Kept on your Mac, about 5 MB a year.</p>
-          <img class="shot" src="assets/history.png" alt="">
+        <article class="ch" data-state="cpu">
+          <h3>Look back a month.</h3>
+          <p>Click any number to see its last 15 minutes, its last month and everything between. For CPU, GPU, memory and power you also see the apps that used the most. Export it all as a table. It takes about 5 MB a year and stays on your Mac.</p>
+          <img class="shot" src="assets/history.webp" width="784" height="1150" style="aspect-ratio:784/1150" loading="lazy" alt="CPU history of the last hour with the highest and lowest minute">
         </article>
       </div>
-      <div class="sticky">
-        <div class="device-live">
-          <div class="progress" id="progress"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></div>
-          <div class="fit" data-fit data-fit-height><div data-live="tour"></div></div>
-        </div>
-      </div>
+      <div class="stay"><div class="fit" data-fit="height"><div id="guide"></div></div></div>
     </div>
   </div>
 </section>
 
-<section id="live">
+<section class="agents" id="agents">
   <div class="wrap">
-    <div class="head rv">
-      <p class="caps">Watch it work</p>
-      <h2>Your agent types. Vitals sees it.</h2>
-      <p>Every command an agent runs shows up in Vitals the moment it starts, with what it costs, and leaves when it's done. Stop anything with one click.</p>
-    </div>
-    <div class="code rv">
-      <div class="term"><div class="bar"><i></i><i></i><i></i><span>atlas · zsh</span></div><pre data-terminal></pre></div>
-      <div class="fit" data-fit><div data-live="code" data-tab="ai"></div></div>
-    </div>
+    <h2 class="rise">It knows your agents.</h2>
+    <p class="lede rise">No setup and no plugins. Start one, and it is in the list.</p>
+    <ul class="names rise">
+      <li><i style="--m:url(logos/claude.svg)"></i>Claude Code</li>
+      <li><i style="--m:url(logos/openai.svg)"></i>Codex</li>
+      <li><i style="--m:url(logos/googlegemini.svg)"></i>Gemini CLI</li>
+      <li><i style="--m:url(logos/githubcopilot.svg)"></i>Copilot CLI</li>
+      <li><i style="--m:url(logos/alibabacloud.svg)"></i>Qwen Code</li>
+      <li>Cursor Agent</li>
+      <li>OpenCode</li>
+      <li>Aider</li>
+      <li>Goose</li>
+      <li>Amp</li>
+      <li>Crush</li>
+    </ul>
   </div>
 </section>
 
-<section id="agents">
+<section class="facts" id="facts">
   <div class="wrap">
-    <div class="head rv">
-      <p class="caps">Works with your tools</p>
-      <h2>Every agent, in one place.</h2>
-      <p>Vitals recognises these the moment they run. No setup, no plugins.</p>
+    <div class="rise">
+      <h2>So light, you can leave it on.</h2>
+      <p class="lede">A monitor should not be one of the things that make a Mac slow. While the panel is closed, Vitals only draws its numbers in the menu bar, and looks at your apps once a minute.</p>
     </div>
-    <div class="agents rv">
-      <div class="agent"><span class="logo"><i style="--m:url(https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/claude.svg)"></i></span><div><b>Claude Code</b><span>sessions and live tasks</span></div></div>
-      <div class="agent"><span class="logo"><i style="--m:url(https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/openai.svg)"></i></span><div><b>Codex</b><span>OpenAI</span></div></div>
-      <div class="agent"><span class="logo"><i style="--m:url(https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/googlegemini.svg)"></i></span><div><b>Gemini CLI</b><span>Google</span></div></div>
-      <div class="agent"><span class="logo"><i style="--m:url(https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/githubcopilot.svg)"></i></span><div><b>Copilot CLI</b><span>GitHub</span></div></div>
-      <div class="agent"><span class="logo"><i style="--m:url(https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/alibabacloud.svg)"></i></span><div><b>Qwen Code</b><span>Alibaba</span></div></div>
-      <div class="agent"><span class="logo"><em>a</em></span><div><b>Aider</b><span>pair programming</span></div></div>
-      <div class="agent"><span class="logo"><em>oc</em></span><div><b>OpenCode</b><span>terminal agent</span></div></div>
-      <div class="agent"><span class="logo"><em>amp</em></span><div><b>Amp</b><span>Sourcegraph</span></div></div>
-      <div class="agent"><span class="logo"><em>g</em></span><div><b>Goose</b><span>Block</span></div></div>
-      <div class="agent"><span class="logo"><em>▲</em></span><div><b>Cursor Agent</b><span>Cursor CLI</span></div></div>
-      <div class="agent"><span class="logo"><em>c</em></span><div><b>Crush</b><span>Charm</span></div></div>
-      <div class="agent"><span class="logo"><i style="--m:url(https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/ollama.svg)"></i></span><div><b>Ollama, ChatGPT, LM Studio</b><span>AI apps</span></div></div>
+    <div class="label rise">
+      <h3>Vitals Facts</h3>
+      <p>1 app per Mac, 4 numbers in the menu bar</p>
+      <dl>
+        <span class="r1"></span>
+        <div class="big" style="border-top:0"><dt>CPU*</dt><dd>0.1%</dd></div>
+        <div class="in"><dt>Work per minute</dt><dd>0.5 s</dd></div>
+        <div><dt><b>Memory</b></dt><dd>40 MB</dd></div>
+        <div><dt><b>Download</b></dt><dd>1.9 MB</dd></div>
+        <div><dt><b>On your disk</b></dt><dd>4.5 MB</dd></div>
+        <span class="r1"></span>
+        <div style="border-top:0"><dt>Data sent</dt><dd>0</dd></div>
+        <div><dt>Trackers</dt><dd>0</dd></div>
+        <div><dt>Accounts</dt><dd>0</dd></div>
+        <div><dt>Admin passwords</dt><dd>0</dd></div>
+        <span class="r2"></span>
+      </dl>
+      <p>Ingredients: Swift, SwiftUI, IOKit. Contains nothing else.</p>
+      <p class="fine">* Of the whole chip, with the panel closed. Measured on a MacBook with M3, 8 cores and 16 GB of memory.</p>
     </div>
   </div>
 </section>
 
-<section id="open">
+<section class="open-source" id="open">
   <div class="wrap">
-    <div class="head rv">
-      <p class="caps">Open source · MIT</p>
-      <h2>Nothing leaves your Mac.</h2>
-      <p>No network code, no analytics, no account. Read every line on GitHub.</p>
-    </div>
-    <div class="grid3 rv">
-      <div class="card">
-        <div class="ic">&#9889;</div>
-        <h4>Native and tiny</h4>
-        <p>Swift and SwiftUI, no dependencies. The panel is only drawn while it's open, so it costs nothing in the background.</p>
+    <h2 class="rise">Nothing leaves your Mac.</h2>
+    <p class="lede rise">Vitals sends nothing and loads nothing. Every line of it is on GitHub, under the MIT license.</p>
+    <div class="two">
+      <div class="rise">
+        <h3>What it does by itself</h3>
+        <p>It opens at login. It shuts down the iOS Simulators ten minutes after your AI chats have finished, but never while you use them. It tells you when the Mac is slow and when the battery is hot. You can turn each of these off.</p>
       </div>
-      <div class="card">
-        <div class="ic">&#9673;</div>
-        <h4>Public macOS interfaces</h4>
-        <p>Readings come straight from the kernel and IOKit. No root, no helper tools, no other programs running in the background.</p>
+      <div class="rise">
+        <h3>What it only does if you ask</h3>
+        <p>Pause a chat, quit an app, set a charge limit, keep the Mac awake, or close apps you don't use. The last one is off until you turn it on, and Vitals lists the last apps it closed, so you can open them again.</p>
       </div>
-      <div class="card">
-        <div class="ic">&#10022;</div>
-        <h4>Yours to change</h4>
-        <p>Build it in one command and make it yours.</p>
-        <pre class="code"><b>git clone</b> https://github.com/strakovic/vitals
-<b>cd</b> vitals && <b>./build.sh</b> install</pre>
+      <div class="rise">
+        <h3>Straight from macOS</h3>
+        <p>The numbers come from the system itself, without a password and without another tool. Vitals never writes to the hardware. The charge limit is the one that macOS has.</p>
+      </div>
+      <div class="rise">
+        <h3>Build it yourself</h3>
+        <p>One command, and nothing to install first but Apple's own tools.</p>
+        <pre tabindex="0">git clone https://github.com/strakovic/vitals
+cd vitals &amp;&amp; ./build.sh install</pre>
       </div>
     </div>
   </div>
 </section>
 
-<div class="final">
-  <div class="wrap rv">
-    <img src="assets/icon.png" alt="">
-    <h2 style="font-size:clamp(36px,5.4vw,64px);letter-spacing:-.04em;line-height:1.02;font-weight:700">Know your Mac.</h2>
-    <p class="lede">Free, open source, and in your menu bar in ten seconds.</p>
-    <div class="cta">
-      <a class="btn btn-lime" href="https://github.com/strakovic/vitals/releases/latest/download/Vitals.dmg">Download for Mac</a>
-      <a class="btn btn-ghost" href="https://github.com/strakovic/vitals">Star on GitHub</a>
+<section class="final">
+  <div class="wrap">
+    <h2 class="rise">Know your Mac.</h2>
+    <div class="row rise">
+      <a class="btn full" href="https://github.com/strakovic/vitals/releases/latest/download/Vitals.dmg">Download for Mac</a>
+      <a class="btn thin" href="https://github.com/strakovic/vitals">Star on GitHub</a>
     </div>
   </div>
-</div>
+</section>
 
-<div class="sign rv" aria-hidden="true">
-  <svg viewBox="0 0 1600 90" preserveAspectRatio="none"><path d="M0 60 H700 L725 52 L750 60 H770 L792 14 L815 84 L835 40 L852 60 H1600"/></svg>
-  <b>Vitals</b>
-</div>
 <footer>
   <div class="wrap">
-    <span>Vitals · MIT License · made by <a href="https://diferentlabs.com">diferent</a></span>
-    <span><a href="https://github.com/strakovic/vitals">GitHub</a> · <a href="https://github.com/strakovic/vitals/releases">Releases</a> · <a href="https://github.com/strakovic/vitals/issues">Report an issue</a></span>
+    <span>MIT license. Made by <a href="https://diferentlabs.com">diferent</a>.</span>
+    <nav aria-label="More"><a href="https://github.com/strakovic/vitals/releases">What's new</a><a href="https://github.com/strakovic/vitals#readme">Guide</a><a href="https://github.com/strakovic/vitals/issues">Report a problem</a></nav>
   </div>
 </footer>
 
-<script src="live.js"></script>
-<script src="pulse.js"></script>
-<script src="polish.js"></script>
-<script>
-  const nav = document.getElementById('nav');
-  addEventListener('scroll', () => nav.classList.toggle('scrolled', scrollY > 10), { passive: true });
-
-  document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(button.dataset.copy); button.textContent = 'Copied'; }
-    catch { button.textContent = 'Select it'; }
-    setTimeout(() => button.textContent = 'Copy', 1600);
-  }));
-
-  const reveal = new IntersectionObserver(entries => entries.forEach(e => {
-    if (e.isIntersecting) { e.target.classList.add('in'); reveal.unobserve(e.target); }
-  }), { threshold: .12 });
-  document.querySelectorAll('.rv').forEach(el => reveal.observe(el));
-
-  // Scale each 392 x 668 panel to the room it has (and, in the tour, to the window height with margins).
-  function fit() {
-    document.querySelectorAll('[data-fit]').forEach(box => {
-      const panel = box.querySelector('.vp');
-      if (!panel) return;
-      const room = box.parentElement.clientWidth || 392;
-      let scale = Math.min(1, room / 392);
-      if (box.hasAttribute('data-fit-height')) scale = Math.min(scale, (innerHeight - 140) / 668);
-      panel.style.transform = `scale(${scale})`;
-      box.style.width = 392 * scale + 'px';
-      box.style.height = 668 * scale + 'px';
-    });
-    // Hang the hero panel under the Vitals menu bar item, like the real popover.
-    const item = document.querySelector('[data-menubar]'), holder = document.querySelector('[data-holder]'), screen = document.querySelector('[data-screen]');
-    if (item && holder && innerWidth > 900) {
-      const s = screen.getBoundingClientRect(), r = item.getBoundingClientRect();
-      const left = Math.min(s.width - 392 - 12, Math.max(12, r.left + r.width / 2 - s.left - 196));
-      holder.style.left = left + 'px';
-      holder.style.setProperty('--arrow', (r.left + r.width / 2 - s.left - left) + 'px');
-    }
-  }
-  addEventListener('resize', fit);
-  addEventListener('load', fit);
-  fit();
-
-  // Like the real popover: a click anywhere outside the panel (or Esc) closes it.
-  {
-    const holder = document.querySelector('[data-holder]'), item = document.querySelector('[data-menubar]');
-    const close = () => { if (!holder || holder.classList.contains('closed')) return; holder.classList.add('closed'); item?.classList.remove('open'); };
-    document.addEventListener('pointerdown', e => { if (holder && !holder.contains(e.target) && !item?.contains(e.target)) close(); });
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
-  }
-
-  // The menu bar clock.
-  const clock = document.querySelector('[data-clock]');
-  const tickClock = () => clock && (clock.textContent = new Date().toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }).replace(',', ''));
-  tickClock(); setInterval(tickClock, 15000);
-
-  // The tour: the chapter in the middle of the screen puts the live panel on its screen.
-  const dots = [...document.querySelectorAll('#progress i')];
-  const chapters = [...document.querySelectorAll('.ch')];
-  const tour = new IntersectionObserver(entries => entries.forEach(e => {
-    if (!e.isIntersecting) return;
-    chapters.forEach(c => c.classList.toggle('on', c === e.target));
-    const i = chapters.indexOf(e.target);
-    dots.forEach((d, j) => d.classList.toggle('on', j === i));
-    window.VitalsLive?.panels.tour?.show(e.target.dataset.state);
-  }), { rootMargin: '-45% 0px -45% 0px' });
-  chapters.forEach(c => tour.observe(c));
-</script>
+<script src="live.js?v=1.3"></script>
+<script src="page.js?v=1.3"></script>
+<script src="pulse.js?v=1.3"></script>
 </body>
 </html>

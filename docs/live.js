@@ -1,600 +1,587 @@
-// A working copy of the Vitals panel for the website: the same screens, driven by a simulated Mac.
-// Every panel on the page reads one shared simulation, so they always agree with each other.
+// A working copy of Vitals for the website: a small simulated Mac, and the app's pages on top of it.
+// Names, sizes and sentences are the ones the app uses. Every panel on the page has a Mac of its own.
 (() => {
-  'use strict';
-  const LEN = 90;
-  const TICK = 1000;
-  const C = { lime: '#d5ff5f', green: '#399947', blue: '#73adff', purple: '#bd8cff', orange: '#ffa83d', red: '#ff5c52', other: 'rgba(255,255,255,.28)', sys: 'rgba(255,255,255,.14)' };
-  const rnd = (a, b) => a + Math.random() * (b - a);
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const pct = v => (v < 10 ? v.toFixed(1) : Math.round(v)) + '%';
-  const gbs = gb => gb >= 1 ? gb.toFixed(1) + ' GB' : Math.round(gb * 1024) + ' MB';
-  const rate = b => b >= 1e6 ? (b / 1e6).toFixed(1) + 'M' : Math.round(b / 1e3) + 'K';
-  const ago = back => { const s = back; return s < 2 ? 'now' : s < 60 ? s + ' s ago' : Math.floor(s / 60) + ' min ' + (s % 60 ? (s % 60) + ' s ' : '') + 'ago'; };
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const SERIF_NAMES = { cpu: 'CPU', gpu: 'GPU', ram: 'Memory', temp: 'Temperature', power: 'Power', net: 'Network', disk: 'Disk', battery: 'Battery' };
+  const SHORT = { ...SERIF_NAMES, temp: 'Temp' };
+  const RAM = 16;
+  const CLOSED_FOR = 45;          // seconds until something you closed in the demo is open again
+
+  const APPS = [
+    { id: 'claude', name: 'Claude Code', agent: true },
+    { id: 'xcode', name: 'Xcode', cpu: 8, gpu: 3, mem: 3.1, why: 'runs other programs' },
+    { id: 'figma', name: 'Figma', cpu: 4, gpu: 12, mem: 1.4, why: 'not used for 9 h', tick: true },
+    { id: 'safari', name: 'Safari', cpu: 3, gpu: 4, mem: 1.9, why: 'used 12 min ago' },
+    { id: 'codex', name: 'Codex', agent: true },
+    { id: 'macos', name: 'macOS', cpu: 2, gpu: 5, mem: 1.8, system: true },
+    { id: 'docker', name: 'Docker', cpu: 1, gpu: 0, mem: 2.2, why: 'works in the background' },
+    { id: 'spotify', name: 'Spotify', cpu: 1, gpu: 1, mem: .4, why: 'playing sound' },
+    { id: 'mail', name: 'Mail', cpu: .2, gpu: 0, mem: .3, why: 'for messages' },
+  ];
+  const CHATS = [
+    { id: 'ship', app: 'claude', name: 'Ship the onboarding flow', cpu: 8, mem: .62, busy: true },
+    { id: 'tests', app: 'claude', name: 'Fix flaky checkout tests', cpu: 4, mem: .48, busy: true },
+    { id: 'notes', app: 'claude', name: 'Write the release notes', cpu: .1, mem: .27 },
+    { id: 'icons', app: 'claude', name: 'Redraw the icons', cpu: .1, mem: .23 },
+    { id: 'api', app: 'codex', name: 'api-server', cpu: 3, mem: .2, busy: true },
+  ];
+  const HELPERS = { id: 'helpers', name: 'Idle helpers', mem: .18, cpu: 0, gpu: 0, why: 'Clock, Podcasts and 2 more', tick: true };
+
+  // ---------- Numbers, the way the app writes them ----------
+  const pct = v => Math.round(v) + '%';
+  const rough = share => Math.round(share * 10) * 10 + '%';
+  const gb = v => v < .977 ? Math.floor(v * 1024) + ' MB' : v.toFixed(1) + ' GB';
+  const speed = kb => kb < 1000 ? Math.floor(kb) + ' KB/s' : (kb / 1024).toFixed(kb / 1024 < 9.95 ? 1 : 0) + ' MB/s';
+  const rate = kb => kb < 1000 ? Math.floor(kb) + 'K' : (kb / 1024 < 9.95 ? (kb / 1024).toFixed(1) : Math.round(kb / 1024)) + 'M';
+  const watts = w => w < 10 ? w.toFixed(1) + ' W' : Math.round(w) + ' W';
+  const short = (name, most) => name.length <= most ? name : name.slice(0, most - 1).trim() + '…';
+  const ago = s => s < 2 ? 'Now' : s < 60 ? `${s} s ago` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s ago` : `${s / 60} min ago`;
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const wave = (seed, t) => Math.sin(t * .21 + seed) * .5 + Math.sin(t * .083 + seed * 2.3) * .35 + Math.sin(t * .47 + seed * 1.7) * .15;
+  const seedOf = id => [...id].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 997, 7) / 40;
 
   // ---------- The simulated Mac ----------
-  const sim = {
-    t: 0, cpu: .34, gpu: .26, mem: .68, temp: 57, power: 13, net: 1.8e6, battery: 80,
-    target: { cpu: .34, gpu: .26 },
-    hist: { cpu: [], gpu: [], mem: [], temp: [], power: [], net: [] },
-    cores: [.42, .38, .47, .35, .71, .64, .22, .12],
-    apps: [
-      { id: 'xcode', name: 'Xcode', procs: 14, cpu: 11, gpu: 3, mem: 3.1, ic: ['#1c7cf4', '#0f5dc0'], g: '⚒' },
-      { id: 'claude', name: 'Claude Code', procs: 22, cpu: 8, gpu: 0, mem: 1.6, ic: ['#d97757', '#b85a3b'], g: '✳', ai: true },
-      { id: 'figma', name: 'Figma', procs: 9, cpu: 4, gpu: 12, mem: 1.4, ic: ['#a259ff', '#f24e1e'], g: 'F' },
-      { id: 'safari', name: 'Safari', procs: 18, cpu: 3, gpu: 4, mem: 1.9, ic: ['#3aa0ff', '#1361d6'], g: '◎' },
-      { id: 'docker', name: 'Docker', procs: 7, cpu: 1.8, gpu: 0, mem: 2.2, ic: ['#2496ed', '#1a6fb5'], g: '▦' },
-      { id: 'cursor', name: 'Cursor', procs: 16, cpu: 2.6, gpu: 1, mem: 1.2, ic: ['#2b2b2b', '#111'], g: '◆', aiApp: true },
-      { id: 'chatgpt', name: 'ChatGPT', procs: 6, cpu: 1.1, gpu: 2, mem: .6, ic: ['#10a37f', '#0b7a5f'], g: '✺', aiApp: true },
-      { id: 'spotify', name: 'Spotify', procs: 5, cpu: .9, gpu: 1, mem: .4, ic: ['#1db954', '#14873c'], g: '♫' },
-      { id: 'mail', name: 'Mail', procs: 3, cpu: .2, gpu: 0, mem: .3, ic: ['#4ca2ff', '#1f6fe0'], g: '✉' },
-    ],
-    sessions: [
-      { id: 's1', name: 'Ship the onboarding flow', folder: 'atlas', age: 5400, tool: 'Claude Code', tasks: [], script: ['swift build -c release', 'swift test --filter Onboarding', 'npm run lint', 'git diff --stat'] },
-      { id: 's2', name: 'Fix flaky checkout tests', folder: 'shop', age: 2700, tool: 'Claude Code', tasks: [], script: ['pytest tests/checkout -x', 'pytest tests/checkout -k retry', 'ruff check .'] },
-      { id: 's3', name: 'Write the release notes', folder: 'atlas', age: 9800, tool: 'Claude Code', tasks: [], script: [] },
-      { id: 's4', name: 'api-server', folder: 'api-server', age: 1300, tool: 'Codex', tasks: [], script: ['cargo test', 'cargo clippy', 'cargo build --release'] },
-    ],
-    listeners: [],
-  };
-  sim.apps.forEach(a => { a.base = { cpu: a.cpu, gpu: a.gpu, mem: a.mem }; a.gone = 0; });
-  sim.sessions.forEach(s => { s.step = 0; s.cpu = 0; s.mem = .3 + Math.random() * .4; s.stopped = 0; s.next = Math.floor(rnd(1, 5)); });
-  // A believable last 90 seconds to start from.
-  for (let i = 0; i < LEN; i++) {
-    const x = i / 6;
-    sim.hist.cpu.push(clamp(.3 + Math.sin(x) * .07 + Math.sin(x * 2.7) * .04 + rnd(-.02, .02), .05, .95));
-    sim.hist.gpu.push(clamp(.24 + Math.sin(x + 2) * .06 + rnd(-.02, .02), .02, .95));
-    sim.hist.mem.push(clamp(.67 + Math.sin(x / 3) * .01, .3, .95));
-    sim.hist.temp.push(56 + Math.sin(x / 2) * 2 + rnd(-.4, .4));
-    sim.hist.power.push(12 + Math.sin(x) * 3 + rnd(-1, 1));
-    sim.hist.net.push(Math.max(1e5, 1.5e6 + Math.sin(x * 1.3) * 1e6 + rnd(-3e5, 3e5)));
-  }
-  const push = (k, v) => { const h = sim.hist[k]; h.push(v); if (h.length > LEN) h.shift(); };
-
-  // External work (the terminal demo) can run tasks inside a session.
-  sim.run = (sessionId, command) => {
-    const s = sim.sessions.find(x => x.id === sessionId);
-    if (!s) return null;
-    const task = { cmd: command, age: 0, cpu: rnd(4, 9), ext: true };
-    s.tasks.unshift(task);
-    sim.target.cpu = Math.min(.8, sim.target.cpu + .16);
-    return task;
-  };
-  sim.finish = (sessionId, task) => {
-    const s = sim.sessions.find(x => x.id === sessionId);
-    if (s) s.tasks = s.tasks.filter(t => t !== task);
-    sim.target.cpu = Math.max(.25, sim.target.cpu - .14);
-  };
-  sim.addSession = s => { Object.assign(s, { step: 0, cpu: 0, mem: .25, stopped: 0, next: 999, tasks: [], script: [] }); sim.sessions.unshift(s); };
-
-  function tick() {
-    sim.t++;
-    if (sim.t % 7 === 0) { sim.target.cpu = rnd(.22, .5); sim.target.gpu = rnd(.15, .4); }
-    sim.cpu = clamp(sim.cpu + (sim.target.cpu - sim.cpu) * .35 + rnd(-.04, .04), .04, .97);
-    sim.gpu = clamp(sim.gpu + (sim.target.gpu - sim.gpu) * .3 + rnd(-.03, .03), .02, .97);
-    const goneMem = sim.apps.filter(a => a.gone > sim.t).reduce((s, a) => s + a.mem, 0);
-    sim.mem = clamp(.68 + Math.sin(sim.t / 40) * .015 - goneMem / 16 + rnd(-.004, .004), .3, .95);
-    sim.temp = clamp(sim.temp + (50 + sim.cpu * 25 - sim.temp) * .08 + rnd(-.3, .3), 40, 99);
-    sim.power = clamp(5 + sim.cpu * 22 + sim.gpu * 8 + rnd(-.8, .8), 3, 60);
-    sim.net = Math.max(4e4, sim.net * rnd(.7, 1.3) + (Math.random() < .1 ? 2e6 : 0) - 2e5);
-    sim.cores = sim.cores.map((c, i) => clamp(c + (sim.cpu * (i < 4 ? .9 : 1.5) - c) * .4 + rnd(-.08, .08), .02, 1));
-    push('cpu', sim.cpu); push('gpu', sim.gpu); push('mem', sim.mem); push('temp', sim.temp); push('power', sim.power); push('net', sim.net);
-    for (const a of sim.apps) {
-      a.cpu = clamp(a.base.cpu * (sim.cpu / .34) * rnd(.6, 1.4), 0, 60);
-      a.gpu = clamp(a.base.gpu * (sim.gpu / .26) * rnd(.7, 1.3), 0, 80);
-      a.mem = clamp(a.base.mem * rnd(.985, 1.015), .05, 8);
-      if (a.gone && a.gone <= sim.t) a.gone = 0;
+  class Sim {
+    constructor() {
+      this.listeners = [];
+      this.t = seedOf(String(Math.random())) * 10;
+      this.apps = APPS.map(a => ({ ...a, c: a.cpu || 0, g: a.gpu || 0 }));
+      this.chats = CHATS.map(c => ({ ...c, c: c.cpu }));
+      this.awake = 'off'; this.lid = false; this.limit = 80; this.once = false;
+      this.bar = ['cpu', 'gpu', 'ram', 'temp'];
+      this.cpu = 34; this.gpu = 27; this.chip = 58; this.body = 32; this.mem = 10.8; this.loss = 0;
+      this.whole = this.used();
+      this.recent = []; this.help = null; this.lag = null; this.freed = [];
+      for (let i = 0; i < 90; i++) this.step();
     }
-    // Agents pick up work from their scripts.
-    for (const s of sim.sessions) {
-      if (s.stopped && s.stopped <= sim.t) { s.stopped = 0; s.next = sim.t + 3; }
-      s.age++;
-      for (const t of s.tasks) { t.age++; if (!t.ext) t.cpu = clamp(t.cpu * rnd(.8, 1.2), .2, 15); }
-      s.tasks = s.tasks.filter(t => t.ext || t.age < t.life);
-      if (!s.stopped && s.script.length && sim.t >= s.next && s.tasks.filter(t => !t.ext).length === 0) {
-        s.tasks.push({ cmd: s.script[s.step++ % s.script.length], age: 0, cpu: rnd(1.5, 7), life: Math.floor(rnd(4, 11)) });
-        s.next = sim.t + Math.floor(rnd(6, 14));
+
+    used() { return this.apps.reduce((s, a) => s + (a.away ? 0 : a.agent ? this.chatsIn(a).reduce((m, c) => m + c.mem, 0) : a.mem), 0); }
+    chatsIn(app) { return this.chats.filter(c => c.app === app.id && !c.away); }
+    get working() { return this.chats.filter(c => !c.away && c.busy && !c.paused).length; }
+
+    step() {
+      this.t++;
+      for (const c of this.chats) {
+        const aim = c.away || c.paused ? 0 : this.lag === c.id ? 72 + 3 * wave(3, this.t) : c.cpu * (1 + .8 * wave(seedOf(c.id), this.t * 1.6));
+        c.c += (aim - c.c) * (c.paused || c.away ? 1 : .55);
       }
-      s.cpu = s.stopped ? 0 : s.tasks.reduce((x, t) => x + t.cpu, 0) + rnd(0, .4);
+      for (const a of this.apps) {
+        const s = seedOf(a.id);
+        if (a.agent) { a.c = this.chatsIn(a).reduce((m, c) => m + c.c, 0); a.g = 0; continue; }
+        a.c = a.away ? 0 : a.cpu * (1 + .6 * wave(s, this.t * 1.3));
+        a.g = a.away ? 0 : a.gpu * (1 + .55 * wave(s + 4, this.t * 1.2));
+      }
+      const live = this.apps.filter(a => !a.away);
+      this.cpu = Math.min(100, live.reduce((m, a) => m + a.c, 0) + 1);
+      this.gpu = Math.min(100, live.reduce((m, a) => m + a.g, 0) + 2);
+      this.mem = clamp(10.8 + (this.used() - this.whole) * .85, 3, RAM);
+      this.chip += ((this.loss ? 92 : 44 + this.cpu * .42) - this.chip) * .2;
+      this.body += ((this.loss ? 38 : 32) - this.body) * .06;
+      this.power = 4 + this.cpu * .28 + this.gpu * .03;
+      this.down = 2350 * (1 + .35 * wave(9, this.t)); this.up = 300 * (1 + .4 * wave(5, this.t));
+      this.read = 9200 * (1 + .6 * wave(2, this.t)); this.write = 14000 * (1 + .6 * wave(6, this.t));
+      this.recent.push({ cpu: this.cpu, gpu: this.gpu, ram: this.mem / RAM * 100 });
+      if (this.recent.length > 90) this.recent.shift();
+      for (const one of [...this.apps, ...this.chats]) if (one.away && --one.away <= 0) { one.away = 0; one.state = null; }
+      this.changed();
     }
-    sim.listeners.forEach(f => f());
-  }
-  setInterval(tick, TICK);
+    changed() { this.listeners.forEach(f => f()); }
 
-  const load = a => a.cpu + a.gpu * .6 + a.mem / 16 * 100 * .4;
-  const visibleApps = () => sim.apps.filter(a => !(a.gone > sim.t));
-  const busy = s => !s.stopped && s.tasks.length > 0;
+    // What you can do to it
+    quit(one) {
+      if (one.state) return;
+      one.state = 'closing'; this.changed();
+      setTimeout(() => {
+        one.state = null; one.away = CLOSED_FOR; one.paused = false;
+        if (one.agent) this.chats.filter(c => c.app === one.id).forEach(c => { c.away = CLOSED_FOR; c.paused = false; });
+        else if (one.app && !this.chats.some(c => c.app === one.app && !c.away)) this.apps.find(a => a.id === one.app).away = CLOSED_FOR;
+        if (this.lag === one.id) this.calm();
+        this.changed();
+      }, 1100);
+    }
+    pause(chat) { chat.paused = true; if (this.lag === chat.id) { this.lag = null; this.loss = 0; } this.changed(); }
+    resume(chat) { chat.paused = false; this.changed(); }
 
-  // ---------- Small drawing helpers ----------
-  function linePath(values, w, h, len = LEN, lo = 0, hi = 1) {
-    const step = w / (len - 1), start = w - step * (values.length - 1);
-    return values.map((v, i) => (i ? 'L' : 'M') + (start + i * step).toFixed(1) + ' ' + (2 + (h - 4) * (1 - clamp((v - lo) / (hi - lo), 0, 1))).toFixed(1)).join('');
+    /// One chat takes the whole processor.
+    load(id) {
+      const chat = this.chats.find(c => c.id === id);
+      Object.assign(chat, { away: 0, paused: false, state: null });
+      this.apps.find(a => a.id === chat.app).away = 0;
+      this.lag = id;
+      return chat;
+    }
+    /// And the window that helps comes up.
+    slow(id = 'ship') {
+      const chat = this.load(id);
+      chat.c = Math.max(chat.c, 66);
+      this.loss = .3; this.chip = 90; this.body = 36;
+      this.step();
+      this.tell({
+        headline: 'Your Mac is slow.', text: `About 30% slower from heat. The chat “${short(chat.name, 22)}” is using ${pct(chat.c)} of the CPU.`,
+        main: ['Pause its work', () => this.pauseFromHelp(chat)], quiet: ['Not now', () => { this.tell(null); }],
+      });
+    }
+    pauseFromHelp(chat) {
+      const before = this.cpu, text = `“${short(chat.name, 22)}” waits. It goes on by itself in 5 minutes.`;
+      const go = ['Continue', () => { this.resume(chat); this.tell(null); }, true];
+      this.pause(chat);
+      this.tell({ headline: 'Paused.', text, main: go });
+      setTimeout(() => {
+        if (this.help?.text !== text) return;
+        this.tell({ headline: 'Paused.', text: `${text} CPU went from ${pct(before)} to ${pct(this.cpu)}.`, main: go });
+        const last = this.help;
+        setTimeout(() => { if (this.help === last) this.tell(null); }, 9000);
+      }, 2600);
+    }
+    tell(message) { this.help = message; this.changed(); }
+    /// The numbers in the menu bar turn around while there is a message, and for as long as a chat is paused.
+    get warns() { return !!this.help || this.chats.some(c => c.paused && !c.away); }
+    calm() { this.lag = null; this.loss = 0; this.help = null; this.chats.forEach(c => c.paused = false); this.changed(); }
+    hot(on) { this.loss = on ? .2 : 0; if (on) { this.chip = 91; this.body = 37; } }
+
+    barValue(m) {
+      return { cpu: pct(this.cpu), gpu: pct(this.gpu), ram: pct(this.mem / RAM * 100), temp: Math.round(this.body) + '°', power: Math.round(this.power) + 'W', net: rate(this.down + this.up),
+        disk: rate(this.read + this.write), battery: this.limit + '%', ai: `${this.working}/${this.chats.filter(c => !c.away).length}` }[m];
+    }
+    get awakeText() {
+      if (this.awake === 'off' || (this.awake === 'working' && !this.working)) return this.awake === 'off' ? 'Sleeps as usual' : 'Off now, no chat is working';
+      return this.lid ? 'On, you can close the lid' : 'On, but keep the lid open';
+    }
   }
-  function sparkPath(values, w, h) {
-    const lo = Math.min(...values), hi = Math.max(...values, lo + 1e-6);
-    const pts = values.slice(-60);
-    const step = w / (pts.length - 1);
-    return pts.map((v, i) => (i ? 'L' : 'M') + (i * step).toFixed(1) + ' ' + (h - (v - lo) / (hi - lo) * h).toFixed(1)).join('');
+
+  // ---------- History: one curve for all time, so ranges agree with each other ----------
+  const RANGES = [['15 min', 900, 'last 15 minutes'], ['1 hour', 3600, 'last hour'], ['6 hours', 21600, 'last 6 hours'], ['Day', 86400, 'last day'], ['Week', 604800, 'last week'], ['Month', 2592000, 'last month']];
+  const CURVES = {
+    cpu: [30, 13, 0, 100], gpu: [22, 9, 0, 100], ram: [64, 7, 0, 100], body: [32, 1.4, 20, 50], chip: [55, 6, 20, 100], power: [12, 4, 3, 60],
+    down: [1800, 1500, 20, 9000], up: [260, 200, 5, 2000], read: [7000, 6000, 10, 60000], write: [9000, 8000, 10, 60000], battery: [80, 0, 0, 100],
+  };
+  function at(key, t, now, live, range, limit) {
+    const hours = ((now - t) / 3600) % 24;
+    if (hours > 9.5 && hours < 18) return null;                  // the Mac slept, and the line stops
+    if (key === 'battery') return hours > 4 && hours < 6.4 ? limit - (hours - 4) * 14 : hours >= 6.4 && hours < 7.6 ? limit - 34 + (hours - 6.4) * 28 : limit;
+    const [base, amp, lo, hi] = CURVES[key], s = seedOf(key) * 9;
+    const curve = Math.sin(t / 5100 + s) * .45 + Math.sin(t / 1370 + s * 2) * .3 + Math.sin(t / 409 + s * 3) * .2 + Math.sin(t / 97 + s) * .12;
+    const near = Math.exp(-(now - t) / (range * .025));          // ends where the live number is
+    return clamp((base + amp * curve) * (1 - near) + live * near, lo, hi);
   }
+
+  // ---------- Small pieces ----------
+  const make = html => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+  const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const bar = (node, share) => { node.style.width = Math.round(clamp(share, 0, 1) * 1000) / 10 + '%'; };
+  const path = (values, w, h, x = i => i / (values.length - 1) * w) => {
+    let d = '', pen = false;
+    values.forEach((v, i) => { if (v == null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${(1 + (h - 2) * (1 - clamp(v, 0, 1))).toFixed(1)}`; pen = true; });
+    return d;
+  };
+  const words = (options, chosen, name, wide) => `<div class="v-words${wide ? ' wide' : ''}">${options.map(([v, t]) =>
+    `<button type="button" data-${name}="${v}" class="${String(v) === String(chosen) ? 'on' : ''}" aria-pressed="${String(v) === String(chosen)}"><b>${t}</b><span aria-hidden="true">${t}</span></button>`).join('')}</div>`;
+  const flip = (name, on, label) => `<button type="button" class="v-switch${on ? ' on' : ''}" data-flip="${name}" role="switch" aria-checked="${on}" aria-label="${label}"></button>`;
+  const line = (title, right, { caption = '', share = 0, strong = false } = {}) =>
+    `<div class="v-line"><div><span class="${strong ? 'strong' : ''}">${title}</span>${caption ? `<small>${caption}</small>` : ''}<i></i>${right}</div><hr style="--share:${share}"></div>`;
+  const title = (name, back = true) => `<div class="v-title">${back ? `<button type="button" class="v-back" data-go="main" aria-label="Back"><svg viewBox="0 0 7 11"><path d="M6 1L1.5 5.5 6 10"/></svg><b>${name}</b></button>` : `<b>${name}</b>`}<i></i>`;
 
   // ---------- The panel ----------
   class Panel {
-    constructor(el, opts = {}) {
-      this.el = el;
-      this.opts = opts;
-      this.tab = opts.tab || 'apps';
-      this.view = 'main';
-      this.back = null;
-      this.holding = false;
-      this.order = [];
-      this.reordered = 0;
-      this.limit = 80;
-      this.fullOnce = false;
-      this.heat = true;
-      this.metric = 'cpu';
-      this.range = 1;
-      this.bar = { cpu: true, gpu: true, ram: true, temp: true, power: false, net: false, battery: false, ai: true };
-      this.picks = new Set(['docker', 'spotify', 'mail']);
-      this.el.classList.add('vp');
-      this.el.innerHTML = this.shell();
-      this.q = s => this.el.querySelector(s);
-      this.bind();
-      this.update();
-      sim.listeners.push(() => this.update());
+    constructor(el, { menubar } = {}) {
+      this.el = el; this.sim = new Sim(); this.menubar = menubar;
+      el.classList.add('v');
+      el.setAttribute('role', 'group'); el.setAttribute('aria-label', 'Live demo of the Vitals panel');
+      this.ticks = Object.fromEntries([...APPS, HELPERS].filter(a => !a.agent).map(a => [a.id, !!a.tick]));
+      this.range = 1; this.open = {}; this.order = []; this.tidy = false; this.sims = true;
+      this.on = { help: true, colors: true, shortcut: true, login: true, screen: false, hot: true };
+      this.sim.listeners.push(() => this.update());
+      el.addEventListener('click', e => this.click(e));
+      this.go('main');
+      new IntersectionObserver(([e]) => {
+        clearInterval(this.timer);
+        if (e.isIntersecting) this.timer = setInterval(() => document.hidden || this.sim.step(), 1000);
+      }, { rootMargin: '80px' }).observe(el);
     }
 
-    shell() {
-      const stat = (k, label, color) => `
-        <div class="vp-stat vp-hl" data-open="${k}">
-          <div class="lab"><i style="background:${color}"></i><span class="caps" style="color:${color}">${label}</span></div>
-          <div class="val num light" data-v="${k}"></div><div class="cap" data-c="${k}"></div>
-        </div>`;
-      const mini = (k, label) => `
-        <div class="vp-mini vp-hl click" data-open="${k}">
-          <div class="caps" data-ml="${k}">${label}</div><div class="val num light" data-mv="${k}"></div>
-          <svg viewBox="0 0 100 12" preserveAspectRatio="none"><path data-ms="${k}" fill="none" stroke="${C.lime}" stroke-opacity=".7" stroke-width="1.2" vector-effect="non-scaling-stroke"/></svg>
-        </div>`;
-      return `
-      <div class="vp-head" data-zone="head">
-        <span class="dot"></span><span class="title">VITALS</span>
-        <span class="vp-chip click" data-open="temp"><span>🔥</span><span data-thermal>COOL</span></span>
-        <span class="vp-boost click" data-go="boost">⚡ Boost</span>
-      </div>
-      <div class="vp-body">
-        <div class="vp-view vp-main" data-view="main" style="display:flex;flex-direction:column">
-          <div class="vp-card vp-live" data-zone="live">
-            <div class="vp-stats3">${stat('cpu', 'CPU', C.lime)}${stat('gpu', 'GPU', C.blue)}${stat('mem', 'Memory', C.purple)}</div>
-            <div class="vp-chart" data-chart>
-              <svg viewBox="0 0 334 66" preserveAspectRatio="none">
-                <g stroke="rgba(255,255,255,.06)" stroke-dasharray="2 3"><line x1="0" x2="334" y1="16.5" y2="16.5"/><line x1="0" x2="334" y1="33" y2="33" stroke="rgba(255,255,255,.09)"/><line x1="0" x2="334" y1="49.5" y2="49.5"/></g>
-                <line x1="0" x2="334" y1="65.5" y2="65.5" stroke="rgba(255,255,255,.08)"/>
-                <defs>${['mem', 'gpu', 'cpu'].map(k => `<linearGradient id="g-${k}-${this.uid()}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${this.color(k)}" stop-opacity=".16"/><stop offset="1" stop-color="${this.color(k)}" stop-opacity="0"/></linearGradient>`).join('')}</defs>
-                ${['mem', 'gpu', 'cpu'].map(k => `<path data-f="${k}" fill="url(#g-${k}-${this._uid})"/><path data-l="${k}" fill="none" stroke="${this.color(k)}" stroke-width="1.5" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join('')}
-                <line data-guide x1="0" x2="0" y1="0" y2="66" stroke="rgba(255,255,255,.35)" vector-effect="non-scaling-stroke" style="display:none"/>
-              </svg>
-              ${['mem', 'gpu', 'cpu'].map(k => `<span data-dot="${k}" style="position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:${this.color(k)};box-shadow:0 0 6px ${this.color(k)};pointer-events:none"></span>`).join('')}
-            </div>
-            <div class="vp-cores"><span class="caps" style="color:rgba(255,255,255,.28);font-size:7px">CORES</span><div class="bars">${sim.cores.map((_, i) => `<div class="bar"><b data-core="${i}" style="background:${i < 4 ? 'rgba(57,153,71,.95)' : 'var(--vgrad)'}"></b></div>`).join('')}</div></div>
-          </div>
-          <div class="vp-card vp-strip" data-zone="strip">
-            ${mini('temp', 'Temp')}<div class="vp-div"></div>${mini('power', 'Power')}<div class="vp-div"></div>${mini('net', 'Network')}<div class="vp-div"></div>
-            <div class="vp-mini vp-hl click" data-go="battery">
-              <div class="caps">Battery</div>
-              <div class="vp-batt"><span class="val num light" data-batt>80%</span><span class="vp-glyph"><b data-glyph style="width:80%"></b></span></div>
-              <div class="vp-held" data-held>held at 80%</div>
-            </div>
-          </div>
-          <div class="vp-tabs" data-zone="list">
-            <div class="vp-tab click" data-tab="apps">Apps</div>
-            <div class="vp-tab click" data-tab="ai">AI<span class="badge" data-badge>2</span></div>
-            <div class="vp-tab click" data-tab="bar">Settings</div>
-          </div>
-          <div class="vp-pane" data-zone="list" style="position:relative;flex:1;margin-top:8px;top:auto">
-            <div data-pane="apps" style="position:absolute;inset:0">
-              <div class="vp-thead"><span class="caps" data-hold style="flex:1;color:rgba(255,255,255,.45)">By load on your Mac</span>
-                <span class="caps vp-col" style="width:46px;color:rgba(255,255,255,.45)">CPU</span><span class="caps vp-col" style="width:62px;color:rgba(255,255,255,.45)">Memory</span><span class="caps vp-col" style="width:40px;color:rgba(255,255,255,.45)">GPU</span><span style="width:24px"></span></div>
-              <div class="vp-rows" data-rows></div>
-            </div>
-            <div data-pane="ai" style="position:absolute;inset:0"><div class="vp-scroll" data-ai></div></div>
-            <div data-pane="bar" style="position:absolute;inset:0"><div class="vp-scroll" data-bar></div></div>
-          </div>
-        </div>
-
-        <div class="vp-view out" data-view="boost"><div class="vp-scroll" style="padding-top:10px" data-boost></div></div>
-        <div class="vp-view out" data-view="battery"><div class="vp-scroll" style="padding-top:10px" data-battery></div></div>
-        <div class="vp-view out" data-view="history"><div class="vp-scroll" style="padding-top:10px" data-history></div></div>
-      </div>
-      <div class="vp-foot" data-zone="foot"><span class="vp-quiet click">↗ Activity Monitor</span><span class="vp-quiet click">Quit</span></div>
-      <div class="vp-toast" data-toast></div>`;
+    /// The tour asks for a page, and for the part of it that the text is about.
+    show(state, part) {
+      this.sim.calm();
+      if (state === 'slow') { this.sim.hot(false); this.go('main'); this.sim.slow(); }
+      else if (state === 'heat') { this.sim.hot(true); this.go('temp'); }
+      else this.go(state);
+      this.el.dataset.part = part || '';
     }
 
-    uid() { this._uid = this._uid || Math.random().toString(36).slice(2, 8); return this._uid; }
-    color(k) { return k === 'cpu' ? C.lime : k === 'gpu' ? C.blue : C.purple; }
-
-    toast(text) {
-      const t = this.q('[data-toast]');
-      t.textContent = text;
-      t.classList.add('on');
-      clearTimeout(this._toast);
-      this._toast = setTimeout(() => t.classList.remove('on'), 2200);
-    }
-
-    go(view) {
-      this.view = view;
-      this.el.querySelectorAll('[data-view]').forEach(v => {
-        const on = v.dataset.view === view;
-        v.classList.toggle('out', !on && v.dataset.view !== 'main');
-        v.classList.toggle('under', !on && v.dataset.view === 'main');
-      });
+    go(page) {
+      this.page = page; this.hover = null; this.el.dataset.part = '';
+      this.el.innerHTML = '';
+      this[page === 'main' ? 'buildMain' : page === 'boost' ? 'buildBoost' : page === 'settings' ? 'buildSettings' : 'buildHistory']();
       this.update();
     }
+    q(s) { return this.el.querySelector(s); }
+    add(html) { const n = make(html); this.el.append(n); return n; }
 
-    setTab(tab) { this.tab = tab; this.update(); }
-
-    /** Used by the tour: put the panel on a screen. */
-    show(state) {
-      // Light up the part of the panel the chapter is about; dim the rest.
-      const focus = { main: 'live', apps: 'list', ai: 'list' }[state];
-      if (focus) this.el.dataset.focus = focus; else delete this.el.dataset.focus;
-      if (state === 'boost' || state === 'battery' || state === 'history') { if (state === 'history') this.metric = 'cpu'; this.go(state); }
-      else { this.tab = state === 'ai' ? 'ai' : 'apps'; this.go('main'); }
-    }
-
-    bind() {
-      const el = this.el;
-      el.addEventListener('click', e => {
-        const t = e.target.closest('[data-tab],[data-go],[data-open],[data-quit],[data-stop],[data-back],[data-limit],[data-once],[data-heat],[data-pick],[data-free],[data-bar],[data-range]');
-        if (!t) return;
-        const d = t.dataset;
-        if (d.tab) this.setTab(d.tab);
-        else if (d.go) this.go(d.go);
-        else if (d.open) { this.metric = d.open; this.range = 1; this.go('history'); }
-        else if (d.back !== undefined) this.go('main');
-        else if (d.quit) this.quit(d.quit);
-        else if (d.stop) this.stop(d.stop);
-        else if (d.limit) { this.limit = +d.limit; this.fullOnce = false; this.toast(this.limit === 100 ? 'Charge limit off: charges to 100%' : 'macOS now stops charging at ' + this.limit + '%'); this.update(); }
-        else if (d.once !== undefined) { this.fullOnce = true; this.toast('Charging to 100% this once'); this.update(); }
-        else if (d.heat !== undefined) { this.heat = !this.heat; this.update(); }
-        else if (d.pick) { this.picks.has(d.pick) ? this.picks.delete(d.pick) : this.picks.add(d.pick); this.update(); }
-        else if (d.free !== undefined) this.boost();
-        else if (d.bar) { this.bar[d.bar] = !this.bar[d.bar]; this.update(); }
-        else if (d.range) { this.range = +d.range; this.update(); }
-      });
-      // Hover the live chart: the numbers above rewind to that moment.
-      const chart = this.q('[data-chart]');
-      chart.addEventListener('mousemove', e => {
-        const r = chart.getBoundingClientRect();
-        const step = r.width / (LEN - 1);
-        this.back = clamp(Math.round((r.right - e.clientX) / step), 0, sim.hist.cpu.length - 1);
-        this.update();
-      });
-      chart.addEventListener('mouseleave', () => { this.back = null; this.update(); });
-      const rows = this.q('[data-rows]');
-      rows.addEventListener('mouseenter', () => { this.holding = true; this.update(); });
-      rows.addEventListener('mouseleave', () => { this.holding = false; this.update(); });
-    }
-
-    quit(id) {
-      const a = sim.apps.find(x => x.id === id);
-      if (!a) return;
-      const row = this.q(`[data-row="${id}"]`);
-      if (row) row.classList.add('gone');
-      setTimeout(() => { a.gone = sim.t + 25; this.update(); }, 380);
-      this.toast(`Quit ${a.name} · ${gbs(a.mem)} back`);
-    }
-
-    stop(id) {
-      const s = sim.sessions.find(x => x.id === id);
-      if (!s) return;
-      s.stopped = sim.t + 14;
-      s.tasks = s.tasks.filter(t => t.ext);
-      this.toast(`Stopped “${s.name}”`);
-      this.update();
-    }
-
-    boost() {
-      const picked = sim.apps.filter(a => this.picks.has(a.id) && !(a.gone > sim.t));
-      if (!picked.length) return;
-      this.freeing = new Set(picked.map(a => a.id));
-      this.update();
-      setTimeout(() => {
-        const freed = picked.reduce((s, a) => s + a.mem, 0);
-        picked.forEach(a => a.gone = sim.t + 30);
-        this.freeing = null;
-        this.toast(`Freed ${gbs(freed)} for Claude`);
-        this.update();
-      }, 900);
-    }
-
-    // ---------- Updates ----------
     update() {
-      if (this.view === 'main') this.updateMain();
-      if (this.view === 'boost') this.updateBoost();
-      if (this.view === 'battery') this.updateBattery();
-      if (this.view === 'history') this.updateHistory();
-      this.updateMenubar();
+      if (!this.page) return;
+      this.updateBar();
+      if (this.page === 'main') this.updateMain();
+      else if (this.page === 'boost') this.updateBoost();
+      else if (this.page === 'settings') this.updateSettings();
+      else this.updateHistory();
     }
 
-    value(k) {
-      const h = sim.hist[k];
-      return this.back == null ? h[h.length - 1] : h[h.length - 1 - this.back];
+    click(e) {
+      const hit = name => e.target.closest(`[data-${name}]`)?.dataset[name];
+      const sim = this.sim;
+      let v;
+      // A new page has new buttons, so the focus of a keyboard goes on to one of them.
+      const focus = s => this.q(s)?.focus({ preventScroll: true });
+      if (v = hit('go')) { this.go(v); return focus(v === 'main' ? '[data-go="settings"]' : '.v-back'); }
+      if (v = hit('awake')) { sim.awake = v; this.words('awake', v); return this.update(); }
+      if (v = hit('help')) return sim.help?.[v]?.[1]();
+      if (hit('continue')) { sim.chats.forEach(c => c.paused = false); return sim.changed(); }
+      if (v = hit('do')) {
+        const id = e.target.closest('[data-id]').dataset.id, one = [...sim.apps, ...sim.chats].find(a => a.id === id);
+        return v === 'pause' ? sim.pause(one) : v === 'resume' ? sim.resume(one) : sim.quit(one);
+      }
+      if (v = hit('fold')) { this.open[v] = !this.open[v]; return this.update(); }
+      if (v = hit('tick')) { this.ticks[v] = !this.ticks[v]; this.update(); return focus(`[data-tick="${v}"]`); }
+      if (hit('boost')) return this.boost();
+      if (hit('reopen')) { e.target.textContent = 'Opened'; e.target.disabled = true; return; }
+      if (v = hit('range')) { this.range = +v; this.words('range', v); return this.update(); }
+      if (v = hit('limit')) { sim.limit = +v; sim.once = false; this.rebuild(); return focus(`[data-limit="${v}"]`); }
+      if (hit('once')) { sim.once = !sim.once; this.rebuild(); return focus('[data-once]'); }
+      if (v = hit('every')) return this.words('every', v);
+      if (v = hit('flip')) {
+        const button = e.target.closest('button'), on = !button.classList.contains('on');
+        button.classList.toggle('on', on); button.setAttribute('aria-checked', on);
+        if (v.startsWith('bar-')) { const m = v.slice(4); sim.bar = on ? [...sim.bar, m] : sim.bar.filter(b => b !== m); }
+        else if (v === 'lid') { sim.lid = on; }
+        else if (v === 'tidy') this.tidy = on;
+        else if (v === 'sims') this.sims = on;
+        else this.on[v] = on;
+        return this.update();
+      }
+    }
+    words(name, value) {
+      this.el.querySelectorAll(`[data-${name}]`).forEach(b => { const on = b.dataset[name] === String(value); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    }
+    rebuild() { this.go(this.page); }
+
+    // ---------- First page ----------
+    buildMain() {
+      this.add(title('Vitals', false) + '<button type="button" class="v-word" data-go="settings">Settings</button><button type="button" class="v-act outline" data-go="boost">Boost</button></div>');
+      const top = this.top = this.add('<div class="v-top" data-of="top"></div>');
+      top.append(make('<hr class="r4">'));
+      const row = m => `<button type="button" class="v-big ${m}" data-go="${m}" aria-label="${SERIF_NAMES[m]}, opens the history"><p><b>${SERIF_NAMES[m]}</b><small></small><i></i><strong></strong></p><hr><u></u></button>`;
+      ['cpu', 'gpu', 'ram'].forEach(m => {
+        const n = make(row(m));
+        n.addEventListener('mouseenter', () => this.chart.dataset.focus = m);
+        n.addEventListener('mouseleave', () => delete this.chart.dataset.focus);
+        top.append(n);
+      });
+      this.chart = make('<div class="v-chart"><svg viewBox="0 0 352 40" aria-hidden="true"><path class="gpu"/><path class="ram"/><path class="cpu"/><line y1="0" y2="40"/></svg></div>');
+      this.chart.addEventListener('pointermove', e => {
+        const r = this.chart.getBoundingClientRect();
+        this.hover = 89 - clamp(Math.round((e.clientX - r.left) / r.width * 89), 0, 89); this.update();
+      });
+      this.chart.addEventListener('pointerleave', () => { this.hover = null; this.update(); });
+      top.append(this.chart, this.time = make('<div class="v-time"><span></span><i></i><em></em></div>'));
+
+      this.label = this.add('<div class="v-help" data-of="top" hidden></div>');
+      this.shortRow = this.add('<div class="v-short" data-of="top" hidden></div>');
+      ['cpu', 'gpu', 'ram'].forEach(m => this.shortRow.append(make(`<button type="button" data-go="${m}"><span>${SERIF_NAMES[m]}</span><b></b></button>`)));
+
+      this.add('<hr class="r2">');
+      this.add('<div class="v-head" data-of="list"><b>Apps</b><i></i><span class="m">Memory</span><span class="g">GPU</span><b class="c">CPU</b></div>');
+      this.list = this.add('<div class="v-list" data-of="list"><div></div></div>');
+      this.list.addEventListener('mouseenter', () => this.holding = true);
+      this.list.addEventListener('mouseleave', () => { this.holding = false; });
+      this.rows = new Map(); this.sort(); this.since = 0; this.holding = false;
+      this.add('<hr class="r2">');
+      const quiet = this.quiet = this.add('<div class="v-quiet" data-of="quiet"></div>');
+      ['temp', 'power', 'net', 'battery'].forEach(m => quiet.append(make(`<button type="button" data-go="${m}"><span>${SERIF_NAMES[m]}</span><b></b></button>`)));
+      this.awake = this.add(`<div class="v-awake" data-of="awake"><p><b>Keep awake</b><small></small></p><i></i>${words([['off', 'Off'], ['working', 'While AI works'], ['always', 'Always']], this.sim.awake, 'awake')}</div>`);
+    }
+
+    sort() {
+      const list = this.sim.apps.filter(a => !a.away || a.state).sort((a, b) => Math.round(b.c) - Math.round(a.c) || (b.mem || 0) - (a.mem || 0));
+      const i = list.findIndex(a => a.agent && this.sim.chatsIn(a).some(c => c.busy && !c.paused));
+      if (i > 2) list.splice(2, 0, list.splice(i, 1)[0]);
+      this.order = list.map(a => a.id);
     }
 
     updateMain() {
-      const q = this.q;
-      const past = this.back != null;
-      const caps = { cpu: '8 cores', gpu: gbs(1.3 * (sim.gpu / .26)) + ' used', mem: gbs(sim.mem * 16) + ' of 16 GB' };
-      for (const k of ['cpu', 'gpu', 'mem']) {
-        const v = q(`[data-v="${k}"]`), c = q(`[data-c="${k}"]`);
-        v.textContent = Math.round(this.value(k) * 100) + '%';
-        v.style.color = past ? this.color(k) : '#fff';
-        c.textContent = past ? ago(this.back) : caps[k];
-        c.style.color = past ? this.color(k) : '';
-      }
-      // chart
-      const W = 334, H = 66;
-      for (const k of ['mem', 'gpu', 'cpu']) {
-        const d = linePath(sim.hist[k], W, H);
-        q(`[data-l="${k}"]`).setAttribute('d', d);
-        q(`[data-f="${k}"]`).setAttribute('d', d + `L${W} ${H}L${W - (W / (LEN - 1)) * (sim.hist[k].length - 1)} ${H}Z`);
-        const dot = q(`[data-dot="${k}"]`);
-        const back = this.back ?? 0;
-        const x = 1 - back / (LEN - 1);
-        const v = sim.hist[k][sim.hist[k].length - 1 - back];
-        dot.style.left = (x * 100) + '%';
-        dot.style.top = ((2 + (H - 4) * (1 - v)) / H * 100) + '%';
-      }
-      const guide = q('[data-guide]');
-      if (past) { const x = W - (W / (LEN - 1)) * this.back; guide.setAttribute('x1', x); guide.setAttribute('x2', x); guide.style.display = ''; }
-      else guide.style.display = 'none';
-      sim.cores.forEach((c, i) => q(`[data-core="${i}"]`).style.width = Math.max(4, c * 100) + '%');
-      // strip
-      const minis = { temp: [Math.round(sim.temp) + '°', sim.hist.temp], power: [sim.power.toFixed(sim.power < 10 ? 1 : 0) + 'W', sim.hist.power], net: [rate(sim.net), sim.hist.net] };
-      for (const k in minis) {
-        q(`[data-mv="${k}"]`).textContent = minis[k][0];
-        q(`[data-ms="${k}"]`).setAttribute('d', sparkPath(minis[k][1], 100, 12));
-      }
-      q('[data-thermal]').textContent = sim.temp > 85 ? 'HOT' : sim.temp > 70 ? 'WARM' : 'COOL';
-      q('[data-thermal]').parentElement.style.display = sim.temp > 70 ? '' : 'none';   // like the app: only when it isn't cool
-      const charging = this.fullOnce || this.limit === 100;
-      q('[data-held]').textContent = charging ? (this.fullOnce ? 'charging to 100%' : 'charges to 100%') : 'held at ' + this.limit + '%';
-      // tabs
-      this.el.querySelectorAll('[data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === this.tab));
-      this.el.querySelectorAll('[data-pane]').forEach(p => p.style.display = p.dataset.pane === this.tab ? '' : 'none');
-      q('[data-badge]').textContent = sim.sessions.filter(busy).length;
-      if (this.tab === 'apps') this.updateApps();
-      if (this.tab === 'ai') this.updateAI();
-      if (this.tab === 'bar') this.updateBar();
-    }
-
-    updateApps() {
-      const q = this.q;
-      q('[data-hold]').innerHTML = this.holding ? '<span style="color:#d5ff5f">❚❚ Order held</span>' : 'By load on your Mac';
-      const list = visibleApps();
-      const ranked = [...list].sort((a, b) => load(b) - load(a)).map(a => a.id);
-      if (!this.order.length || (!this.holding && sim.t - this.reordered >= 4)) { this.order = ranked; this.reordered = sim.t; }
-      else { this.order = this.order.filter(id => ranked.includes(id)).concat(ranked.filter(id => !this.order.includes(id))); }
-      const rows = q('[data-rows]');
-      const top = Math.max(...list.map(load), .001);
-      // keep the DOM rows keyed by app, and move them with transforms
-      const existing = new Map([...rows.children].map(r => [r.dataset.row, r]));
-      this.order.forEach((id, i) => {
-        const a = sim.apps.find(x => x.id === id);
-        let r = existing.get(id);
-        if (!r) {
-          r = document.createElement('div');
-          r.className = 'vp-row';
-          r.dataset.row = id;
-          r.innerHTML = `<div class="ic" style="background:linear-gradient(160deg,${a.ic[0]},${a.ic[1]})">${a.g}</div>
-            <div class="nm"><b>${esc(a.name)}${a.ai ? ' <span style="color:#d5ff5f;font-size:9px">✦</span>' : ''}</b><span>${a.procs} processes</span></div>
-            <div class="cell num" data-cpu style="width:46px"></div><div class="cell num" data-mem style="width:62px"></div><div class="cell num" data-gpu style="width:40px"></div>
-            <div class="vp-x" data-quit="${id}" title="Quit ${esc(a.name)}">✕</div><div class="load"></div>`;
-          r.style.transform = `translateY(${i * 42}px)`;
-          rows.appendChild(r);
+      const sim = this.sim, help = sim.help;
+      this.top.hidden = !!help; this.label.hidden = this.shortRow.hidden = !help;
+      const past = this.hover == null ? null : sim.recent[sim.recent.length - 1 - this.hover];
+      const now = past || { cpu: sim.cpu, gpu: sim.gpu, ram: sim.mem / RAM * 100 };
+      if (help) {
+        if (this.told !== help) {
+          this.told = help;
+          this.label.innerHTML = labelHTML(help);
         }
-        existing.delete(id);
-        r.classList.remove('gone');
-        r.style.transform = `translateY(${i * 42}px)`;
-        const heat = (v, lim) => v / lim >= 1 ? C.red : v / lim >= .45 ? C.orange : v / lim < .02 ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.88)';
-        const cpu = r.querySelector('[data-cpu]'), mem = r.querySelector('[data-mem]'), gpu = r.querySelector('[data-gpu]');
-        cpu.textContent = pct(a.cpu); cpu.style.color = heat(a.cpu, 40);
-        mem.textContent = gbs(a.mem); mem.style.color = heat(a.mem / 16, .25);
-        gpu.textContent = a.gpu >= .5 ? Math.round(a.gpu) + '%' : '–'; gpu.style.color = heat(a.gpu, 50);
-        r.querySelector('.load').style.width = `calc((100% - 48px) * ${clamp(load(a) / top, .01, 1)})`;
-      });
-      existing.forEach(r => r.remove());
-      rows.style.height = this.order.length * 42 + 'px';
+        [...this.shortRow.children].forEach((n, i) => put(n.lastChild, pct(now[['cpu', 'gpu', 'ram'][i]])));
+      } else {
+        this.told = null;
+        ['cpu', 'gpu', 'ram'].forEach(m => {
+          const n = this.top.querySelector('.' + m), small = n.querySelector('small');
+          put(n.querySelector('strong'), pct(now[m])); bar(n.querySelector('u'), now[m] / 100);
+          put(small, past ? '' : m === 'ram' ? `${sim.mem.toFixed(1)} of ${RAM} GB` : m === 'cpu' && sim.loss ? `about ${rough(sim.loss)} slower from heat` : '');
+          small.classList.toggle('note', m === 'cpu' && !!sim.loss);
+        });
+        ['cpu', 'gpu', 'ram'].forEach(m => this.chart.querySelector('path.' + m).setAttribute('d', path(sim.recent.map(p => p[m] / 100), 352, 40)));
+        const at = this.chart.querySelector('line');
+        at.style.display = past ? '' : 'none';
+        if (past) { const x = (89 - this.hover) / 89 * 352; at.setAttribute('x1', x); at.setAttribute('x2', x); }
+        const paused = sim.chats.filter(c => c.paused && !c.away);
+        const [left, , right] = this.time.children;
+        put(left, past ? ago(this.hover) : 'Last 90 seconds'); left.className = past ? 'then' : '';
+        if (this.time.dataset.n !== String(paused.length)) {
+          this.time.dataset.n = paused.length;
+          right.innerHTML = paused.length ? `${paused.length === 1 ? '1 chat is paused' : paused.length + ' chats are paused'} <button type="button" class="v-act word" data-continue="1">Continue</button>` : 'now';
+        }
+      }
+      if (!this.holding && ++this.since >= 3) { this.sort(); this.since = 0; }
+      this.updateList();
+      const hot = !!sim.loss, values = [Math.round(sim.body) + '°' + (hot ? ', hot' : ''), watts(sim.power), speed(sim.down + sim.up), sim.limit + '%'];
+      [...this.quiet.children].forEach((n, i) => { put(n.lastChild, values[i]); if (!i) n.classList.toggle('strong', hot); });
+      put(this.awake.querySelector('small'), sim.awakeText);
     }
 
-    updateAI() {
-      const box = this.q('[data-ai]');
-      const sessions = sim.sessions;
-      const working = sessions.filter(busy).length;
-      const tasks = sessions.reduce((n, s) => n + s.tasks.length, 0);
-      const cpu = sessions.reduce((n, s) => n + s.cpu, 0);
-      const groups = [...new Set(sessions.map(s => s.tool))];
-      const card = s => {
-        const b = busy(s);
-        const color = s.stopped ? 'rgba(255,255,255,.3)' : b ? C.lime : 'rgba(255,255,255,.3)';
-        return `<div class="vp-card2 ${b ? 'busy' : ''} ${s.stopped ? 'stopped' : ''}">
-          <div class="top"><span class="vp-pulse ${b ? 'on' : ''}" style="--c:${color}"></span><b>${esc(s.name)}</b>
-            <span class="met num">${pct(s.cpu)}&nbsp;&nbsp;${gbs(s.mem)}</span>
-            <span class="caps st" style="color:${color};font-size:7.5px">${s.stopped ? 'STOPPED' : b ? 'BUSY' : 'IDLE'}</span>
-            <span class="vp-x" data-stop="${s.id}" title="End this ${esc(s.tool)} session">✕</span></div>
-          <div class="sub">${esc(s.folder)} · ${Math.floor(s.age / 3600) ? Math.floor(s.age / 3600) + 'h ' : ''}${Math.floor(s.age / 60) % 60}m</div>
-          ${s.tasks.map(t => `<div class="vp-task"><i>›</i><span class="c">${esc(t.cmd)}</span><span class="a">${t.age}s</span><span class="p num" style="color:${t.cpu > 12 ? C.orange : 'rgba(255,255,255,.7)'}">${pct(t.cpu)}</span></div>`).join('')}
-        </div>`;
+    updateList() {
+      const sim = this.sim, box = this.list.firstChild, seen = new Set();
+      let y = 0;
+      const place = (key, html, height, fill) => {
+        let n = this.rows.get(key);
+        if (!n) { n = make(html); n.style.transform = `translateY(${y}px)`; this.rows.set(key, n); box.append(n); }
+        if (n._y !== y) { n._y = y; n.style.transform = `translateY(${y}px)`; }
+        fill(n); seen.add(key); y += height;
       };
-      const sig = sessions.map(s => s.id + s.stopped + s.tasks.map(t => t.cmd).join()).join('|');
-      const scroll = box.scrollTop;
-      box.innerHTML = `
-        ${groups.map(g => { const list = sessions.filter(s => s.tool === g); return `<div class="vp-sect"><span class="caps" style="color:rgba(213,255,95,.8)">${esc(g)}</span><span>${list.filter(busy).length} of ${list.length} working</span></div>${list.map(card).join('')}`; }).join('')}
-        <div class="vp-sect"><span class="caps" style="color:rgba(213,255,95,.8)">AI apps</span><span>2 open</span></div>
-        ${sim.apps.filter(a => a.aiApp).map(a => `<div class="vp-card2" style="display:flex;align-items:center;gap:10px"><div class="ic" style="width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:10px;background:linear-gradient(160deg,${a.ic[0]},${a.ic[1]})">${a.g}</div><b style="flex:1;font-weight:400">${a.name}</b><span class="met num">${pct(a.cpu)}&nbsp;&nbsp;${gbs(a.mem)}</span></div>`).join('')}`;
-      box.scrollTop = scroll;
-      this._aiSig = sig;
+      const known = this.order.map(id => sim.apps.find(a => a.id === id)).filter(a => !a.away || a.state);
+      const late = sim.apps.filter(a => !a.away && !this.order.includes(a.id));
+      for (const app of [...known, ...late]) {
+        const chats = sim.chats.filter(c => c.app === app.id && (!c.away || c.state));
+        const mem = app.agent ? sim.chatsIn(app).reduce((s, c) => s + c.mem, 0) : app.mem;
+        place(app.id, `<div class="v-row" data-id="${app.id}"${app.system ? '' : ' tabindex="0"'}><p><b>${app.name}</b><i></i><span class="m"></span><span class="g"></span>${app.system ? '' : `<button type="button" class="v-act word stop" data-do="quit">${app.agent ? 'End all' : 'Quit'}</button>`}<strong class="c"></strong></p><hr><u></u></div>`, 28, n => {
+          n.classList.toggle('closing', app.state === 'closing');
+          put(n.querySelector('.m'), gb(mem)); put(n.querySelector('.g'), app.state ? 'Closing' : app.g >= .5 ? pct(app.g) : '');
+          const c = n.querySelector('.c'); put(c, pct(app.c)); c.classList.toggle('zero', app.c < .5); bar(n.querySelector('u'), app.c / 100);
+        });
+        if (!app.agent) continue;
+        const lively = chats.filter(c => c.busy || c.paused || c.state), resting = chats.length - lively.length;
+        const open = this.open[app.id] || resting === 1;
+        for (const chat of (open ? chats : lively).sort((a, b) => b.cpu - a.cpu)) {
+          place(chat.id, `<div class="v-row chat" data-id="${chat.id}" tabindex="0"><p><b>${esc(chat.name)}</b><i></i><span class="acts"></span><strong class="c"></strong></p><hr><u></u></div>`, 24, n => {
+            const mode = chat.state || (chat.paused ? 'paused' : 'runs'), acts = n.querySelector('.acts');
+            if (n.dataset.mode !== mode) {
+              n.dataset.mode = mode;
+              acts.innerHTML = mode === 'closing' ? '<em>Ending</em>' : mode === 'paused' ? '<button type="button" class="v-act word" data-do="resume">Continue</button>'
+                : `${chat.busy ? '<button type="button" class="v-act word" data-do="pause">Pause</button>' : ''}<button type="button" class="v-act word" data-do="quit">End</button>`;
+            }
+            n.classList.toggle('closing', mode === 'closing');
+            const c = n.querySelector('.c'); put(c, chat.paused ? 'paused' : pct(chat.c)); c.classList.toggle('zero', !chat.paused && chat.c < .5); c.classList.toggle('dim', !!chat.paused);
+            bar(n.querySelector('u'), chat.c / 100 * 352 / 336);
+          });
+        }
+        if (resting > 1) place('more-' + app.id, `<button type="button" class="v-more" data-fold="${app.id}"></button>`, 24, n => put(n, open ? 'Show fewer' : lively.length ? `${resting} more chats` : `${resting} quiet chats`));
+      }
+      for (const [key, n] of this.rows) if (!seen.has(key)) { n.remove(); this.rows.delete(key); }
+      box.style.height = y + 12 + 'px';
     }
 
-    updateBar() {
-      const box = this.q('[data-bar]');
-      const names = { cpu: ['Processor', pct(sim.cpu * 100)], gpu: ['Graphics', pct(sim.gpu * 100)], ram: ['Memory', Math.round(sim.mem * 100) + '%'], temp: ['Temperature', Math.round(sim.temp) + '°'], power: ['Power draw', sim.power.toFixed(1) + 'W'], net: ['Network', rate(sim.net)], battery: ['Battery', '80%'], ai: ['AI agents', sim.sessions.filter(busy).length + '/' + sim.sessions.length] };
-      box.innerHTML = `<div class="caps" style="color:rgba(255,255,255,.45);padding:2px 4px 8px">Show in menu bar · click to toggle</div>
-        <div class="vp-card" style="border-radius:14px">${Object.keys(names).map(k => `<div class="vp-mrow click" data-bar="${k}"><b style="${this.bar[k] ? '' : 'color:rgba(255,255,255,.5)'}">${names[k][0]}</b><span class="num">${names[k][1]}</span><span class="vp-switch ${this.bar[k] ? 'on' : ''}"></span></div>`).join('')}</div>`;
+    // ---------- Boost ----------
+    buildBoost() {
+      this.phase = null;
+      this.add(title('Boost') + '</div>');
+      this.add('<hr class="r4 in">');
+      const bars = this.bars = this.add('<div class="v-bars"></div>');
+      ['cpu', 'gpu', 'ram'].forEach(m => bars.append(make(`<div class="v-thick ${m}"><p><b>${SERIF_NAMES[m]}</b><small></small><i></i><strong></strong></p><hr><div><u></u><s></s></div></div>`)));
+      this.add('<hr class="r2">');
+      this.add('<div class="v-head"><b>Apps in the background</b><i></i><span>Memory</span></div>');
+      this.list = this.add('<div class="v-list tall"><div class="flow"></div></div>');
+      this.picks = make('<div></div>');
+      const then = new Date(Date.now() - 69 * 60000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      this.list.firstChild.append(this.picks, make(`<div class="v-closed"><div class="v-head in"><b>Closed by Vitals</b></div>${line('Preview', '<button type="button" class="v-act word" data-reopen="1">Open</button>', { caption: 'at ' + then })}</div>`));
+      this.add(line("Close apps you don't use", flip('tidy', this.tidy, "Close apps you don't use")));
+      this.add(line('Close simulators when AI is quiet', flip('sims', this.sims, 'Close simulators when AI is quiet')));
+      this.button = this.add('<button type="button" class="v-free" data-boost="1"></button>');
+      this.pickKey = '';
     }
 
-    updateMenubar() {
-      const m = this.opts.menubar;
-      if (!m) return;
-      const items = { cpu: ['CPU', Math.round(sim.cpu * 100) + '%'], gpu: ['GPU', Math.round(sim.gpu * 100) + '%'], ram: ['RAM', Math.round(sim.mem * 100) + '%'], temp: ['TEMP', Math.round(sim.temp) + '°', sim.temp > 85], power: ['PWR', sim.power.toFixed(1) + 'W'], net: ['NET', rate(sim.net)], battery: ['BAT', '80%'], ai: ['AI', sim.sessions.filter(busy).length + '/' + sim.sessions.length] };
-      m.innerHTML = Object.keys(items).filter(k => this.bar[k]).map(k => `<div class="${items[k][2] ? 'hot' : ''}"><small>${items[k][0]}</small><span class="num">${items[k][1]}</span></div>`).join('') || '<div>Vitals</div>';
+    get candidates() {
+      return [...this.sim.apps.filter(a => !a.agent && !a.system && (!a.away || a.state)), ...(this.sim.helpersGone ? [] : [HELPERS])].sort((a, b) => b.mem - a.mem);
     }
 
     updateBoost() {
-      const box = this.q('[data-boost]');
-      const apps = visibleApps().filter(a => !a.ai && a.id !== 'xcode');
-      const featured = [...visibleApps()].filter(a => !a.ai).sort((a, b) => b.mem - a.mem).slice(0, 4);
-      const palette = [C.orange, C.blue, C.purple, '#4cd9c7'];
-      const colorOf = id => { const i = featured.findIndex(a => a.id === id); return i >= 0 ? palette[i] : C.other; };
-      const total = 16;
-      const claude = sim.apps.filter(a => a.ai).reduce((s, a) => s + a.mem, 0);
-      const feat = featured.map(a => ({ id: a.id, name: a.name, v: a.mem, c: colorOf(a.id) }));
-      const others = visibleApps().filter(a => !a.ai && !featured.includes(a)).reduce((s, a) => s + a.mem, 0);
-      const used = sim.mem * total;
-      const sys = Math.max(0, used - claude - feat.reduce((s, f) => s + f.v, 0) - others);
-      const segs = [{ name: 'Claude', v: claude, c: C.lime }, ...feat, { name: 'Everything else', v: others, c: C.other }, { name: 'macOS', v: sys, c: C.sys }];
-      const freeing = this.freeing || new Set();
-      const selected = apps.filter(a => this.picks.has(a.id)).reduce((s, a) => s + a.mem, 0);
-      box.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center"><span class="vp-back" data-back><span>‹</span> Back</span><span style="color:#d5ff5f;font-size:15px">⚡ Boost</span></div>
-        <div class="vp-card" style="padding:14px;margin-top:12px">
-          <div style="display:flex;justify-content:space-between;align-items:baseline"><span class="caps">Memory</span><span><b class="num" style="font-weight:400;font-size:12px">${gbs(used)}</b> <span style="color:rgba(255,255,255,.28);font-size:10px">of 16 GB</span></span></div>
-          <div class="vp-stack" style="margin-top:8px">${segs.map(s => `<i class="${s.id && (freeing.has(s.id) || (this.picks.has(s.id))) ? 'free' : ''}" style="width:${s.v / total * 100}%;background:${s.c};opacity:${freeing.has(s.id) ? .12 : ''}"></i>`).join('')}</div>
-          <div class="vp-legend">${segs.filter(s => s.v > .05).map(s => `<div><i style="background:${s.c}"></i>${esc(s.name)} <span class="num">${gbs(s.v)}</span></div>`).join('')}</div>
-          <div style="margin-top:10px;font-size:10.5px;color:rgba(255,255,255,.45)">Boost frees about <b style="color:#d5ff5f;font-weight:500">${gbs(selected)}</b> (striped)</div>
-        </div>
-        <div class="caps" style="color:rgba(255,255,255,.45);padding:14px 4px 6px">Apps in the background</div>
-        ${apps.map(a => `<div class="vp-pick ${this.picks.has(a.id) ? 'on' : ''}" data-pick="${a.id}"><span class="vp-check ${this.picks.has(a.id) ? 'on' : ''}"></span><div class="ic" style="width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:10px;background:linear-gradient(160deg,${a.ic[0]},${a.ic[1]})">${a.g}</div><b style="flex:1;font-weight:400">${a.name}</b><span class="num" style="color:${a.mem > 1 ? C.orange : 'rgba(255,255,255,.8)'}">${gbs(a.mem)}</span></div>`).join('')}
-        <div class="vp-go ${selected ? '' : 'off'}" data-free>⚡ Free up ${gbs(selected)}</div>`;
+      const sim = this.sim, list = this.candidates, ticked = list.filter(a => this.ticks[a.id] && !a.state);
+      const back = ticked.reduce((s, a) => s + a.mem, 0);
+      const key = list.map(a => a.id + (a.state || '') + this.ticks[a.id]).join();
+      if (key !== this.pickKey) {
+        this.pickKey = key;
+        this.picks.innerHTML = list.map(a => `<button type="button" class="v-pick${a.state ? ' closing' : ''}" data-tick="${a.id}" role="checkbox" aria-checked="${this.ticks[a.id]}"><p><em class="${this.ticks[a.id] ? 'on' : ''}"></em><b>${a.name}</b><small>${a.why}</small><i></i><span>${a.state ? 'Closing' : gb(a.mem)}</span></p><hr style="--share:${a.mem / RAM}"></button>`).join('');
+      }
+      const free = { cpu: ticked.reduce((s, a) => s + (a.c || 0), 0), gpu: ticked.reduce((s, a) => s + (a.g || 0), 0), ram: back / RAM * 100 };
+      const now = { cpu: sim.cpu, gpu: sim.gpu, ram: sim.mem / RAM * 100 };
+      ['cpu', 'gpu', 'ram'].forEach(m => {
+        const n = this.bars.querySelector('.' + m), gone = Math.min(free[m], now[m]);
+        put(n.querySelector('strong'), pct(now[m]));
+        n.querySelector('u').style.width = now[m] - gone + '%'; n.querySelector('s').style.width = gone + '%';
+        if (m === 'ram') put(n.querySelector('small'), back > 0 ? gb(back) + ' comes back' : `${sim.mem.toFixed(1)} of ${RAM} GB`);
+      });
+      put(this.button, this.phase || (back > 0 ? 'Free ' + gb(back) : 'Tick what to close'));
+      this.button.disabled = !!this.phase || !back;
+      this.button.classList.toggle('empty', !this.phase && !back);
     }
 
-    updateBattery() {
-      const box = this.q('[data-battery]');
-      const on = this.limit < 100;
-      const temp = 32 + (sim.temp - 50) / 6;
-      const protectedNow = on && temp < 35;
-      box.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center"><span class="vp-back" data-back><span>‹</span> Back</span><span style="font-size:16px;font-weight:300">Battery</span></div>
-        <div style="font-size:40px;font-weight:200;margin:10px 0 2px" class="num">80%</div>
-        <div style="font-size:10.5px;color:rgba(255,255,255,.45)">${this.fullOnce ? 'Charging to 100% this once' : on ? 'Held at ' + this.limit + '% on the adapter' : 'On the adapter, charging to full'}</div>
-        <div class="vp-card" style="margin-top:12px;border-radius:14px">
-          <div class="vp-brow"><span style="font-size:20px;color:${protectedNow ? C.lime : C.orange}">${protectedNow ? '🛡' : '⚠︎'}</span>
-            <div class="t"><b style="font-size:13px">${protectedNow ? 'Battery is protected' : on ? 'Battery is running warm' : 'Battery charges to full'}</b><span style="white-space:normal;color:rgba(255,255,255,.45)">${protectedNow ? 'Kept below full and cool, the two things that slow wear most' : on ? 'Heat wears a battery fastest' : 'Set a limit so it doesn’t sit at 100% on the adapter'}</span></div></div>
-          <div class="vp-brow line" style="flex-direction:column;align-items:stretch">
-            <div style="display:flex;align-items:center;gap:10px"><span class="ico">⌁</span><div class="t"><b>Charge limit</b><span>${this.fullOnce ? 'Charging to 100% this once, then back to ' + this.limit + '%' : on ? 'Stops charging at ' + this.limit + '% on the adapter' : 'Off: charges to 100% every time'}</span></div><span class="num" style="font-size:13px;color:${on ? C.lime : C.orange}">${on ? this.limit + '%' : 'Off'}</span></div>
-            <div class="vp-seg" style="margin-top:8px">${[80, 85, 90, 95, 100].map(v => `<div class="${this.limit === v ? 'on' : ''}" data-limit="${v}">${v === 100 ? 'Off' : v + '%'}</div>`).join('')}</div>
-            ${on ? `<div class="vp-outline ${this.fullOnce ? 'on' : ''}" data-once>⚡ ${this.fullOnce ? 'Charging to 100% once' : 'Charge to 100% once'}</div>` : ''}
-          </div>
-          <div class="vp-brow"><span class="ico">🌡</span><div class="t"><b>Heat alert</b><span>Notify me at 38° with the app heating it · now ${Math.round(temp)}°</span></div><span class="vp-switch ${this.heat ? 'on' : ''}" data-heat></span></div>
-          <div class="vp-brow"><span class="ico">♡</span><div class="t"><b>Health</b><span>Holds 5,360 of 5,760 mAh it had new</span></div><span class="num" style="font-size:13px">93%</span></div>
-          <div class="vp-brow"><span class="ico">↻</span><div class="t"><b>Cycles</b><span>Full charges used so far; rated for 1,000</span></div><span class="num" style="font-size:13px">212</span></div>
-        </div>`;
+    boost() {
+      const sim = this.sim, ticked = this.candidates.filter(a => this.ticks[a.id]);
+      if (!ticked.length || this.phase) return;
+      const back = ticked.reduce((s, a) => s + a.mem, 0) * .85;
+      this.phase = 'Closing';
+      ticked.forEach(a => a === HELPERS ? sim.helpersGone = true : sim.quit(a));
+      setTimeout(() => {
+        this.phase = gb(back) + ' is free again'; if (this.page === 'boost') this.update();
+        setTimeout(() => { this.phase = null; if (this.page === 'boost') this.update(); }, 4500);
+      }, 1900);
+      setTimeout(() => sim.helpersGone = false, CLOSED_FOR * 1000);
+      this.update();
+    }
+
+    // ---------- History ----------
+    buildHistory() {
+      const m = this.page, sim = this.sim;
+      const spec = this.spec = {
+        cpu: { keys: [['cpu', 'CPU']], f: pct, scale: [0, 100], top: 'cpu' }, gpu: { keys: [['gpu', 'GPU']], f: pct, scale: [0, 100], top: 'gpu' },
+        ram: { keys: [['ram', 'Memory']], f: pct, scale: [0, 100], top: 'mem' }, temp: { keys: [['body', 'Mac'], ['chip', 'Chip']], f: v => Math.round(v) + '°', scale: [20, 100] },
+        power: { keys: [['power', 'Power']], f: watts, scale: [0, 40], top: 'power' }, net: { keys: [['down', 'Download'], ['up', 'Upload']], f: speed, scale: [0, 5120] },
+        disk: { keys: [['read', 'Read'], ['write', 'Written']], f: speed, scale: [0, 30720] }, battery: { keys: [['battery', 'Battery']], f: pct, scale: [0, 100] },
+      }[m];
+      this.add(title(SERIF_NAMES[m]) + '</div>');
+      this.add('<hr class="r4 in">');
+      this.add(`<div class="v-metrics">${words(Object.entries(SHORT), m, 'go', true)}</div>`);
+      this.reads = spec.keys.map(([key]) => this.add(`<div class="v-big still ${m === 'cpu' ? 'cpu' : ''}"><p><b></b><small></small><i></i><strong></strong></p><hr><u></u></div>`));
+      const tall = m === 'battery' ? 104 : 140;
+      this.plot = this.add(`<div class="v-plot" style="height:${tall}px"><svg viewBox="0 0 306 ${tall}" aria-hidden="true">${m === 'battery' && sim.limit < 100 ? '<line class="limit" x1="0" x2="306"/>' : ''}${spec.keys.slice().reverse().map(([k], i) => `<path data-key="${k}" class="${m === 'cpu' ? 'cpu' : spec.keys.length > 1 && !i ? 'gpu' : 'ram'}"/>`).join('')}<line class="at" y1="0" y2="${tall}"/></svg><hr><hr><hr><span></span><span></span><span></span></div>`);
+      this.tall = tall;
+      this.plot.addEventListener('pointermove', e => {
+        const r = this.plot.getBoundingClientRect();
+        this.hover = clamp((e.clientX - r.left) / (r.width * 306 / 352), 0, 1); this.updateHistory();
+      });
+      this.plot.addEventListener('pointerleave', () => { this.hover = null; this.updateHistory(); });
+      this.ends = this.add('<div class="v-ends"><span></span><i></i><span>now</span></div>');
+      this.add(`<div class="v-metrics">${words(RANGES.map((r, i) => [i, r[0]]), this.range, 'range', true)}</div>`);
+      this.add('<hr class="r2">');
+      this.under = this.add('<div class="v-under"></div>');
+      this.underKey = '';
     }
 
     updateHistory() {
-      const box = this.q('[data-history]');
-      const meta = { cpu: ['Processor', C.lime, 100, v => Math.round(v) + '%'], gpu: ['Graphics', C.blue, 100, v => Math.round(v) + '%'], mem: ['Memory', C.purple, 100, v => Math.round(v) + '%'], temp: ['Temperature', C.lime, 100, v => Math.round(v) + '°'], power: ['Power draw', C.lime, 40, v => v.toFixed(1) + 'W'], net: ['Network', C.lime, 6e6, v => rate(v)] };
-      const [title, color, max, fmt] = meta[this.metric] || meta.cpu;
-      const ranges = ['15 m', '1 h', '6 h', '24 h', 'Week', 'Month'];
-      // A smooth series for the range: live seconds for 15 m, a seeded day-shaped curve beyond.
-      const n = 120, seed = this.range * 1.7 + this.metric.length;
-      const now = this.metric === 'mem' ? sim.mem * 100 : this.metric === 'cpu' ? sim.cpu * 100 : this.metric === 'gpu' ? sim.gpu * 100 : this.metric === 'temp' ? sim.temp : this.metric === 'power' ? sim.power : sim.net;
-      const series = Array.from({ length: n }, (_, i) => {
-        const x = i / n * (2 + this.range * 3) + seed;
-        return Math.max(0, now * (0.8 + Math.sin(x) * .18 + Math.sin(x * 3.1) * .08 + Math.sin(x * 9.3) * .03));
+      const { spec, sim } = this, m = this.page, [, range, last] = RANGES[this.range], now = Date.now() / 1000, n = 153;
+      const live = { cpu: sim.cpu, gpu: sim.gpu, ram: sim.mem / RAM * 100, body: sim.body, chip: sim.chip, power: sim.power, down: sim.down, up: sim.up, read: sim.read, write: sim.write, battery: sim.limit };
+      const times = Array.from({ length: n }, (_, i) => now - range * (1 - i / (n - 1)));
+      const lines = Object.fromEntries(spec.keys.map(([k]) => [k, times.map(t => at(k, t, now, live[k], range, sim.limit))]));
+      const [lo, hi] = spec.scale, part = v => v == null ? null : (v - lo) / (hi - lo);
+      const clock = t => new Date(t * 1000).toLocaleString('en-US', range > 86400 ? { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' } : { hour: 'numeric', minute: '2-digit' });
+      spec.keys.forEach(([k]) => this.plot.querySelector(`[data-key="${k}"]`).setAttribute('d', path(lines[k].map(part), 306, this.tall)));
+      const limit = this.plot.querySelector('.limit');
+      if (limit) { const y = this.tall * (1 - sim.limit / 100); limit.setAttribute('y1', y); limit.setAttribute('y2', y); }
+      [...this.plot.querySelectorAll('span')].forEach((s, i) => put(s, spec.f([hi, (hi + lo) / 2, lo][i])));
+      let i = null;
+      if (this.hover != null) { i = Math.round(this.hover * (n - 1)); while (i < n - 1 && lines[spec.keys[0][0]][i] == null) i++; }
+      const mark = this.plot.querySelector('.at');
+      mark.style.display = i == null ? 'none' : '';
+      if (i != null) { const x = i / (n - 1) * 306; mark.setAttribute('x1', x); mark.setAttribute('x2', x); }
+      this.reads.forEach((row, j) => {
+        const [k, name] = spec.keys[j], v = i == null ? live[k] : lines[k][i], when = i == null ? 'Now' : clock(times[i]);
+        put(row.querySelector('b'), spec.keys.length > 1 ? name : when);
+        put(row.querySelector('small'), spec.keys.length > 1 ? when : i != null && spec.top ? ['Claude Code', 'Xcode', 'Claude Code', 'Figma'][i % 16 >> 2] : '');
+        put(row.querySelector('strong'), spec.f(v)); bar(row.querySelector('u'), spec.f === pct ? v / 100 : 0);
       });
-      series[n - 1] = now;
-      const avg = series.reduce((a, b) => a + b, 0) / n;
-      const hi = Math.max(...series), lo = Math.min(...series);
-      const W = 360, H = 120;
-      const top = Math.max(max * (this.metric === 'net' ? .3 : 1), hi * 1.15);
-      const d = series.map((v, i) => (i ? 'L' : 'M') + (i / (n - 1) * W).toFixed(1) + ' ' + (H - v / top * H).toFixed(1)).join('');
-      const hv = this._hv;
-      box.innerHTML = `
-        <div style="display:flex;justify-content:space-between;align-items:center"><span class="vp-back" data-back><span>‹</span> Back</span><span style="font-size:16px;font-weight:300">${title}</span></div>
-        <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:12px"><span class="num" style="font-size:38px;font-weight:200">${fmt(hv != null ? series[hv] : now)}</span><span class="caps" style="color:${hv != null ? 'rgba(255,255,255,.45)' : C.lime}">${hv != null ? (n - 1 - hv) + ' / ' + n + ' back' : 'Live'}</span></div>
-        <svg data-hchart viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:130px;margin-top:6px;overflow:visible;cursor:crosshair">
-          <defs><linearGradient id="hg-${this.uid()}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".25"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
-          <g stroke="rgba(255,255,255,.06)"><line x1="0" x2="${W}" y1="${H / 2}" y2="${H / 2}"/><line x1="0" x2="${W}" y1="${H}" y2="${H}"/></g>
-          <path d="${d}L${W} ${H}L0 ${H}Z" fill="url(#hg-${this._uid})"/>
-          <path d="${d}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
-          ${hv != null ? `<line x1="${hv / (n - 1) * W}" x2="${hv / (n - 1) * W}" y1="0" y2="${H}" stroke="rgba(255,255,255,.4)" vector-effect="non-scaling-stroke"/>` : ''}
-        </svg>
-        <div class="vp-seg" style="margin-top:10px">${ranges.map((r, i) => `<div class="${this.range === i ? 'on' : ''}" data-range="${i}">${r}</div>`).join('')}</div>
-        <div class="vp-card" style="display:flex;margin-top:10px;padding:10px 0;border-radius:14px">${[['Average', avg], ['Peak', hi], ['Low', lo]].map(([l, v]) => `<div style="flex:1;text-align:center"><b class="num" style="display:block;font-size:16px;font-weight:300">${fmt(v)}</b><span class="caps">${l}</span></div>`).join('')}</div>
-        <div class="caps" style="padding:12px 4px 6px">Using it · ${ranges[this.range]}</div>
-        ${[...sim.apps].sort((a, b) => b.cpu - a.cpu).slice(0, 4).map((a, i) => `<div style="display:flex;justify-content:space-between;padding:5px 8px;margin-bottom:3px;border-radius:7px;background:linear-gradient(90deg,rgba(213,255,95,.14) ${100 - i * 22}%,transparent ${100 - i * 22}%)"><span>${a.name}</span><span class="num" style="color:rgba(255,255,255,.45)">${pct(a.cpu)}</span></div>`).join('')}`;
-      const svg = box.querySelector('[data-hchart]');
-      svg.addEventListener('mousemove', e => { const r = svg.getBoundingClientRect(); this._hv = clamp(Math.round((e.clientX - r.left) / r.width * (n - 1)), 0, n - 1); this.updateHistory(); }, { once: true });
-      svg.addEventListener('mouseleave', () => { this._hv = null; this.updateHistory(); }, { once: true });
-    }
-  }
+      put(this.ends.firstChild, clock(now - range));
 
-  // ---------- Terminal: an agent at work, mirrored live in the panel next to it ----------
-  function terminal(pre, panel) {
-    sim.addSession({ id: 'term', name: 'Make onboarding faster', folder: 'atlas', age: 40, tool: 'Claude Code' });
-    const script = [
-      ['type', '~/code/atlas $ ', 'agent "make the onboarding screen open faster"'],
-      ['out', '<span class="m">● Reading 14 files in Sources/Onboarding</span>', 900],
-      ['run', 'swift build -c release', '  Compiled Atlas (182 files)', 4200],
-      ['run', 'swift test --filter Onboarding', '  <span class="ok">✓ 48 tests passed</span>', 3600],
-      ['out', '<span class="m">● Caching the layout pass in OnboardingView.swift</span>', 1400],
-      ['run', 'swift build -c release', '  Compiled Atlas (3 files)', 2400],
-      ['run', 'npm run lint', '  <span class="ok">✓ no problems</span>', 2000],
-      ['out', '<span class="ok">● Done.</span> Onboarding opens in 180 ms, was 410 ms.', 1500],
-    ];
-    let html = '';
-    const render = cursor => { pre.innerHTML = html + (cursor ? '<span class="cur"></span>' : ''); pre.scrollTop = pre.scrollHeight; };
-    const wait = ms => new Promise(r => setTimeout(r, ms));
-    async function play() {
-      for (;;) {
-        html = '';
-        for (const step of script) {
-          if (step[0] === 'type') {
-            html += `<span class="p">${step[1]}</span>`;
-            for (const ch of step[2]) { html += esc(ch); render(true); await wait(28 + Math.random() * 40); }
-            html += '\n'; render(true); await wait(600);
-          } else if (step[0] === 'out') {
-            html += step[1] + '\n'; render(true); await wait(step[2]);
-          } else {
-            html += `<span class="p">● Running</span> ${esc(step[1])}\n`; render(true);
-            const task = sim.run('term', step[1]);
-            panel.update();
-            await wait(step[3]);
-            sim.finish('term', task);
-            html += step[2] + '\n'; render(true); panel.update();
-            await wait(500);
-          }
-        }
-        await wait(5000);
+      // Under the chart. Rebuilt only when what it says changes.
+      const key = [m, this.range, sim.once, sim.limit, Math.round(sim.loss * 10), i != null ? 'held' : m === 'battery' ? '' : Math.floor(now / 5)].join();
+      if (key === this.underKey) return;
+      if (i != null && this.under.childElementCount) return;
+      this.underKey = key;
+      if (m === 'battery') return this.under.innerHTML = this.batteryCare();
+      if (m === 'temp') return this.under.innerHTML = this.heatCare(last);
+      const [k, name] = spec.keys[0], all = lines[k].map((v, j) => [v, times[j]]).filter(p => p[0] != null), what = spec.keys.length > 1 ? ' ' + name.toLowerCase() : '';
+      const most = all.reduce((a, b) => b[0] > a[0] ? b : a), least = all.reduce((a, b) => b[0] < a[0] ? b : a);
+      const each = range > 86400 ? ' hour' : range > 900 ? ' minute' : '', comma = each && what ? ',' : '';
+      const when = t => range > 86400 ? new Date(t * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' }) : 'at ' + clock(t);
+      const strong = v => `<strong>${v}</strong>`;
+      let html = line('Average' + what, strong(spec.f(all.reduce((s, p) => s + p[0], 0) / all.length)))
+        + line('Highest' + each + comma + what, strong(spec.f(most[0])), { caption: when(most[1]) }) + line('Lowest' + each + comma + what, strong(spec.f(least[0])), { caption: when(least[1]) }) + '<hr class="r2">';
+      if (spec.top) {
+        const users = {
+          cpu: [['Claude Code', 11, pct, 100], ['Xcode', 8, pct, 100], ['Figma', 4, pct, 100], ['Safari', 3, pct, 100]], gpu: [['Figma', 11, pct, 100], ['macOS', 5, pct, 100], ['Safari', 4, pct, 100], ['Xcode', 3, pct, 100]],
+          mem: [['Xcode', 3.1, gb, RAM], ['Docker', 2.2, gb, RAM], ['Safari', 1.9, gb, RAM], ['Claude Code', 1.6, gb, RAM]], power: [['Claude Code', 3.4, watts, 3.4], ['Xcode', 2.2, watts, 3.4], ['Figma', 1.7, watts, 3.4], ['Safari', .9, watts, 3.4]],
+        }[spec.top];
+        html += `<div class="v-head in"><b>Apps, ${last}</b><i></i><span>on average</span></div>` + users.map(([a, v, f, whole]) => line(a, `<span>${f(v)}</span>`, { share: v / whole, strong: true })).join('');
+      } else {
+        html += `<div class="v-head in"><b>In all, ${last}</b></div>` + spec.keys.map(([a, b]) => line(b, strong(gb(CURVES[a][0] * Math.min(range, range > 21600 ? range * .64 : range) / 1048576)))).join('');
       }
+      this.under.innerHTML = html;
     }
-    play();
+
+    batteryCare() {
+      const { limit, once } = this.sim, word = (name, t) => `<button type="button" class="v-act word" data-${name}="1">${t}</button>`;
+      const says = once ? `Charging to 100% this once. After that it stops at ${limit}% again.` : limit < 100 ? `Protected. It stops charging at ${limit}% and stays cool.` : 'It charges to 100%. A limit makes it last longer.';
+      return `<div class="v-says">${says}</div>` + line('Stop charging at', words([80, 85, 90, 95, 100].map(v => [v, v === 100 ? 'Off' : v + '%']), limit, 'limit'))
+        + (limit < 100 ? line('Charge to 100% once', word('once', once ? 'Cancel' : 'Start')) : '')
+        + line('Tell me when it gets hot', flip('hot', this.on.hot, 'Tell me when it gets hot'), { caption: 'from 38 °C' })
+        + line('Health', '<strong>93%</strong>', { caption: '5360 of 5760 mAh', share: .93 }) + line('Charge cycles', '<strong>212</strong>', { caption: 'of 1,000', share: .212 });
+    }
+
+    heatCare(last) {
+      const loss = this.sim.loss, at = new Date(Date.now() - 6 * 60000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      const says = loss ? `Heat takes about ${rough(loss)} of the speed. Cooler air or less work gives it back.` : 'Cool enough. macOS sees no heat problem.';
+      const lost = (name, v, caption) => line(name, v ? `<strong>${rough(v)}</strong>` : '<span>nothing</span>', { share: v, caption: v ? caption : '' });
+      return `<div class="v-says">${says}</div><div class="v-head in"><b>Speed lost to heat</b><i></i><span>about</span></div>` + lost('Now', loss) + lost('On average, ' + last, loss ? .1 : 0) + lost(this.range === 0 ? 'The most' : this.range > 3 ? 'Worst hour' : 'Worst minute', loss ? .3 : .1, 'at ' + at)
+        + '<p class="v-note">The Mac is measured at its battery, in the middle of its body. Under a fan that number goes down, but the chip can get hotter at first: with cooler air macOS lets it run faster again.</p>';
+    }
+
+    // ---------- Settings ----------
+    buildSettings() {
+      const sim = this.sim, all = ['cpu', 'gpu', 'ram', 'temp', 'power', 'net', 'disk', 'battery', 'ai'], names = { ...SERIF_NAMES, ai: 'Working chats' };
+      const order = [...sim.bar, ...all.filter(m => !sim.bar.includes(m))];
+      this.add(title('Settings') + '</div>');
+      this.add('<hr class="r4 in">');
+      const word = t => `<strong class="v-act word quiet">${t}</strong>`;
+      this.add(`<div class="v-scroll"><div>
+        <div class="v-head in"><b>Keep awake</b><i></i><span>${{ off: 'Off', working: 'While AI works', always: 'Always' }[sim.awake]}</span></div>
+        ${line('Also with the lid closed', flip('lid', sim.lid, 'Also with the lid closed'))}
+        <p class="v-note ruled">${sim.awake === 'off' ? 'Keep awake is off, so this does nothing yet. Choose “While AI works” on the first page.' : "AI goes on after you close the Mac. It still sleeps when it gets too hot, and on battery at 20% or after 5 minutes without internet. Don't put it in a bag while it works." + (sim.awake === 'always' ? ' When no AI is working, this needs the charger.' : '')}</p>
+        ${line('Keep the screen on too', flip('screen', this.on.screen, 'Keep the screen on too'))}${line('Also while an app is open', word('Add app'))}
+        <hr class="r2 flat"><div class="v-head in"><b>Menu bar</b></div>
+        ${order.map(m => line(names[m], `<span class="dim" data-value="${m}"></span>${flip('bar-' + m, sim.bar.includes(m), names[m])}`)).join('')}
+        <hr class="r2 flat"><div class="v-head in"><b>General</b></div>
+        ${line('Open at login', flip('login', this.on.login, 'Open at login'))}${line('Warning colors in the menu bar', flip('colors', this.on.colors, 'Warning colors in the menu bar'))}
+        ${line('Show help when the Mac is slow', flip('help', this.on.help, 'Show help when the Mac is slow'))}${line('Open with ⌃⌥⌘V from any app', flip('shortcut', this.on.shortcut, 'Open with a shortcut from any app'))}
+        ${line('Update every', words([[1, '1 s'], [2, '2 s'], [5, '5 s']], 1, 'every'))}${line('Everything Vitals recorded', word('Export'))}${line('Activity Monitor', word('Open'))}${line('Vitals 1.3.0', word('Quit'))}
+      </div></div>`);
+    }
+    updateSettings() { this.el.querySelectorAll('[data-value]').forEach(n => put(n, this.sim.barValue(n.dataset.value))); }
+
+    // ---------- The menu bar item ----------
+    updateBar() { if (this.menubar) menuBar(this.menubar, this.sim, this.sim.warns && this.menubar.dataset.flips); }
   }
 
-  // ---------- Wire up the page ----------
-  const panels = {};
-  document.querySelectorAll('[data-live]').forEach(el => {
-    const name = el.dataset.live;
-    const menubar = name === 'hero' ? document.querySelector('[data-menubar]') : null;
-    panels[name] = new Panel(el, { tab: el.dataset.tab, menubar });
-    if (menubar) menubar.addEventListener('click', () => {
-      const holder = el.closest('.panel-holder');
-      const open = holder.classList.toggle('closed') === false;
-      menubar.classList.toggle('open', open);
+  const labelHTML = help => `<h4>${help.headline}</h4><p>${esc(help.text)}</p><div>${help.main ? `<button type="button" class="${help.main[2] ? 'outline' : ''}" data-help="main">${help.main[0]}</button>` : ''}${help.quiet ? `<button type="button" class="quiet" data-help="quiet">${help.quiet[0]}</button>` : ''}</div>`;
+
+  function menuBar(node, sim, reversed) {
+    const label = { cpu: 'CPU', gpu: 'GPU', ram: 'RAM', temp: 'TEMP', power: 'PWR', battery: 'BAT', ai: 'AI' };
+    const shown = sim.bar.length ? sim.bar : ['cpu'], key = shown.join();
+    node.classList.toggle('reversed', !!reversed);
+    if (node.dataset.key !== key) {
+      node.dataset.key = key;
+      node.innerHTML = shown.map(m => m === 'net' || m === 'disk' ? `<span class="two" data-m="${m}"><b></b><b></b></span>` : `<span data-m="${m}"><small>${label[m]}</small><b></b></span>`).join('');
+    }
+    node.querySelectorAll('[data-m]').forEach(n => {
+      const m = n.dataset.m;
+      if (n.classList.contains('two')) { put(n.children[0], (m === 'net' ? '↑' : 'R ') + rate(m === 'net' ? sim.up : sim.read)); put(n.children[1], (m === 'net' ? '↓' : 'W ') + rate(m === 'net' ? sim.down : sim.write)); return; }
+      put(n.lastChild, sim.barValue(m));
+      n.classList.toggle('red', m === 'cpu' && sim.cpu > 90); n.classList.toggle('orange', m === 'temp' && !!sim.loss); n.classList.toggle('green', m === 'ai' && sim.working > 0);
     });
-  });
-  const pre = document.querySelector('[data-terminal]');
-  if (pre && panels.code) terminal(pre, panels.code);
-  window.VitalsLive = { panels, sim };
+  }
+
+  window.VitalsLive = { Panel, Sim, menuBar, labelHTML, panels: {} };
 })();
