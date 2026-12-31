@@ -70,7 +70,7 @@ You can turn each of these off. Everything else happens only when you ask: pausi
 | CPU, with the panel closed | 0.1% of the whole chip (about 1% of one core) |
 | Memory | about 40 MB |
 | One look at every process | about 3 ms |
-| Download | 1.9 MB, 4.5 MB on your disk |
+| Download | 1.9 MB, 4.1 MB on your disk |
 
 Measured on a MacBook with M3, 8 cores and 16 GB of memory.
 
